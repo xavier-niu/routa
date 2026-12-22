@@ -1,0 +1,183 @@
+import type { ReactNode } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
+import { ranges, rowLimit, useAudit } from "../data";
+import type { Flow } from "../flows";
+import { clock, count, duration } from "../format";
+import { useNames } from "../hooks";
+import { usePlaced } from "../reading";
+import { link } from "../route";
+import { Empty, Segmented } from "./controls";
+
+// A table row at a distance: how many connections opened in each slice of the
+// range. Rows share the time axis; heights are relative within a row.
+export function Lane({
+  flows,
+  span,
+  slices = 80,
+}: {
+  flows: Flow[];
+  span?: { from: number; to: number }; // the chosen range when left out
+  slices?: number;
+}) {
+  const audit = useAudit();
+  const { from, to } = span ?? audit;
+  const all = new Array<number>(slices).fill(0);
+  for (const f of flows) {
+    const at = Math.max(0, (f.Started - from) / (to - from || 1));
+    const i = Math.min(slices - 1, Math.floor(at * slices));
+    all[i]++;
+  }
+  const peak = Math.max(...all);
+  // Square roots keep a single connection visible beside a burst.
+  const bars = all.map((n, i) =>
+    n ? `M${i * 10} 24V${24 - 22 * Math.sqrt(n / peak)}h7V24Z` : "",
+  );
+  return (
+    <svg
+      className="lane-plot"
+      viewBox={`0 0 ${slices * 10} 24`}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={`${count(flows.length, "connection")}, at most ${peak} in ${duration((to - from) / slices)}`}
+    >
+      <path d={bars.join("")} />
+    </svg>
+  );
+}
+
+export function RangeAxis() {
+  const { range } = useAudit();
+  const label = ranges.find((r) => r.value === range)?.label;
+  return (
+    <span className="strip-axis">
+      <span>{label} ago</span>
+      <span>Now</span>
+    </span>
+  );
+}
+
+export function RangePicker() {
+  const { range, setRange, node } = useAudit();
+  return (
+    <Segmented
+      label="Time range"
+      value={range}
+      options={ranges.filter((r) => Number(r.value) <= node.RetentionDays * 86400)}
+      onChange={setRange}
+    />
+  );
+}
+
+// Says what the page is based on whenever that is less than it looks like.
+export function Coverage() {
+  const { node, oldest, error, ready } = useAudit();
+  if (error && ready)
+    return <p className="notice">Couldn’t refresh connections. Retrying…</p>;
+  if (node.Connections === "live")
+    return (
+      <p className="notice">
+        This instance only keeps connections while they are open, so patterns
+        over time can’t be checked. An administrator can set Connections to
+        Record in <a href={link("Settings")}>Settings</a>.
+      </p>
+    );
+  if (oldest)
+    return (
+      <p className="notice">
+        Showing the newest {rowLimit.toLocaleString()} connections, back to{" "}
+        {clock(oldest)}. Older ones in this range are in{" "}
+        <a href={link("Connections")}>Connections</a> when you search.
+      </p>
+    );
+  return null;
+}
+
+export function NoConnections() {
+  const { node, ready, error } = useAudit();
+  return (
+    <Empty>
+      {node.Connections === "off" ? (
+        <>
+          Connection collection is off for this instance. An administrator can
+          turn it on in <a href={link("Settings")}>Settings</a>.
+        </>
+      ) : error && !ready ? (
+        "Couldn’t load connections. Retrying…"
+      ) : !ready ? (
+        "Loading connections…"
+      ) : (
+        "No connections in this time range"
+      )}
+    </Empty>
+  );
+}
+
+// Devices are known by address until someone names them.
+export function DeviceName({ ip, both }: { ip: string; both?: boolean }) {
+  const [names] = useNames();
+  const name = names[ip];
+  if (!name) return <span className="addr">{ip || "Unknown"}</span>;
+  return (
+    <span title={ip}>
+      {name}
+      {both && <span className="addr sub"> {ip}</span>}
+    </span>
+  );
+}
+
+// The path as sing-box chose it: group, then the outbound it resolved to.
+export function RoutePath({ path }: { path: string[] }) {
+  if (!path.length) return <span className="sub">Unknown</span>;
+  return (
+    <span className="route-path">
+      {path.slice(0, -1).map((p) => (
+        <span key={p} className="sub">
+          {p} →{" "}
+        </span>
+      ))}
+      {path[path.length - 1]}
+    </span>
+  );
+}
+
+export type Sort<K extends string> = { by: K; down: boolean };
+export function useSort<K extends string>(by: K, place = "") {
+  const [sort, set] = usePlaced<Sort<K>>("sort" + place, { by, down: true });
+  const toggle = (next: K, down = true) =>
+    set((s) =>
+      s.by === next ? { by: next, down: !s.down } : { by: next, down },
+    );
+  return [sort, toggle] as const;
+}
+export function SortHead<K extends string>({
+  id,
+  sort,
+  toggle,
+  text,
+  className,
+  children,
+}: {
+  id: K;
+  sort: Sort<K>;
+  toggle: (id: K, down?: boolean) => void;
+  text?: boolean; // names start from A, numbers from the largest
+  className?: string;
+  children: ReactNode;
+}) {
+  const on = sort.by === id;
+  const Icon = sort.down ? ArrowDown : ArrowUp;
+  return (
+    <th
+      className={className}
+      aria-sort={on ? (sort.down ? "descending" : "ascending") : undefined}
+    >
+      <button onClick={() => toggle(id, !text)}>
+        {children}
+        {on && <Icon size={12} aria-hidden />}
+      </button>
+    </th>
+  );
+}
+
+export const lasted = (f: Flow) =>
+  duration((f.Ended || Date.now()) - f.Started);

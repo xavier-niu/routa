@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The browser tab icon. Logo.tsx draws the same mark in the page's colors. -->
+  <style>
+    .on { fill: #151922 } .off { fill: #fff } .off-line { stroke: #fff } .on-line { stroke: #151922 }
+    @media (prefers-color-scheme: dark) {
+      .on { fill: #fff } .off { fill: #0b0e14 } .off-line { stroke: #0b0e14 } .on-line { stroke: #fff }
+    }
+  </style>
+  <rect class="on" width="32" height="32" rx="7.5" />
+  <g class="off-line" fill="none" stroke-width="2.4" stroke-linecap="round" transform="rotate(30 16 19)">
+    <path stroke-opacity=".75" d="M6.1 9.1a14 14 0 0 1 19.8 0" />
+    <path stroke-opacity=".45" d="M8.93 11.93a10 10 0 0 1 14.14 0" />
+    <path stroke-opacity=".22" d="M11.76 14.76a6 6 0 0 1 8.48 0" />
+  </g>
+  <rect class="off" x="5" y="16.5" width="22" height="9" rx="2.4" />
+  <g fill="none" stroke-linecap="round">
+    <path class="off-line" stroke-width="2.4" d="M9.5 17V6.8M22.5 17V6.8" />
+    <path class="on-line" stroke-width="2.1" d="M9.6 21h.01M13.1 21h.01M18.4 21h4" />
+  </g>
+</svg>
