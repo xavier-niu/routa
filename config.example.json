@@ -1,0 +1,32 @@
+{
+  "retention_days": 30,
+  "instances": [
+    {
+      "id": "us-east",
+      "name": "US East",
+      "address": "us.example.com:9090",
+      "tls": true,
+      "secret": "replace-with-us-api-secret",
+      "traffic": "record",
+      "connections": "live"
+    },
+    {
+      "id": "eu-west",
+      "name": "Europe",
+      "address": "eu.example.com:9090",
+      "tls": true,
+      "secret": "replace-with-eu-api-secret",
+      "traffic": "record",
+      "connections": "record"
+    },
+    {
+      "id": "cn",
+      "name": "China",
+      "address": "cn.example.com:9090",
+      "tls": true,
+      "secret": "replace-with-cn-api-secret",
+      "traffic": "record",
+      "connections": "off"
+    }
+  ]
+}

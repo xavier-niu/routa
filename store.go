@@ -1,0 +1,185 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	_ "modernc.org/sqlite"
+	pb "singboxd/internal/daemon"
+)
+
+type store struct {
+	*sql.DB
+	retention time.Duration
+	live      bool
+}
+
+func openStore(path string, retention time.Duration) (*store, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	s := &store{DB: db, retention: retention}
+	_, err = db.Exec(`
+ PRAGMA journal_mode=WAL;
+ PRAGMA synchronous=NORMAL;
+ PRAGMA busy_timeout=5000;
+ CREATE TABLE IF NOT EXISTS traffic (
+  node TEXT, second INTEGER, up INTEGER, down INTEGER,
+  PRIMARY KEY(node,second)
+ ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS connections (
+  node TEXT, id TEXT, started INTEGER, ended INTEGER, source TEXT, destination TEXT,
+  domain TEXT, network TEXT, outbound TEXT, rule TEXT, up INTEGER, down INTEGER,
+  PRIMARY KEY(node,id)
+ ) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS recent ON connections(node,started DESC,id);
+ CREATE INDEX IF NOT EXISTS expiry ON connections(ended);
+ CREATE INDEX IF NOT EXISTS active ON connections(node,started DESC,id) WHERE ended=0;
+ UPDATE connections SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended=0;
+ `)
+	if err == nil {
+		err = s.expire(time.Now())
+	}
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *store) expire(now time.Time) error {
+	cutoff := now.Add(-s.retention)
+	if _, err := s.Exec("DELETE FROM traffic WHERE second < ?", cutoff.Unix()); err != nil {
+		return err
+	}
+	_, err := s.Exec("DELETE FROM connections WHERE ended>0 AND ended < ?", cutoff.UnixMilli())
+	return err
+}
+
+func (s *store) sample(node string, t time.Time, v *pb.Status) error {
+	if !v.TrafficAvailable {
+		return nil
+	}
+	if s.live {
+		if _, err := s.Exec("DELETE FROM traffic WHERE second < ?", t.Unix()-61); err != nil {
+			return err
+		}
+	}
+	_, err := s.Exec(`INSERT INTO traffic VALUES(?,?,?,?) ON CONFLICT(node,second)
+ DO UPDATE SET up=up+excluded.up, down=down+excluded.down`, node, t.Unix(), max(0, v.Uplink), max(0, v.Downlink))
+	return err
+}
+
+func (s *store) disconnect(node string, now time.Time) error {
+	if s.live {
+		_, err := s.Exec("DELETE FROM connections WHERE node=?", node)
+		return err
+	}
+	_, err := s.Exec("UPDATE connections SET ended=? WHERE node=? AND ended=0", now.UnixMilli(), node)
+	return err
+}
+
+// A reset replays both open and recently closed connections. Replace absolute
+// counters from snapshots and apply increments only to live rows.
+func (s *store) events(node string, batch *pb.ConnectionEvents, now time.Time) error {
+	tx, err := s.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if batch.Reset_ {
+		_, err = tx.Exec("UPDATE connections SET ended=? WHERE node=? AND ended=0", now.UnixMilli(), node)
+		if err != nil {
+			return err
+		}
+	}
+	cutoff := now.Add(-s.retention).UnixMilli()
+	for _, e := range batch.Events {
+		if c := e.Connection; c != nil {
+			end := max(e.ClosedAt, c.ClosedAt)
+			if end > 0 && end < cutoff {
+				continue
+			}
+			_, err = tx.Exec(`INSERT OR REPLACE INTO connections VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, node, c.Id, c.CreatedAt, end, c.Source, c.Destination, c.Domain, c.Network, c.Outbound, c.Rule, c.UplinkTotal, c.DownlinkTotal)
+		} else {
+			_, err = tx.Exec(`UPDATE connections SET up=up+?, down=down+?, ended=? WHERE node=? AND id=? AND ended=0`, e.UplinkDelta, e.DownlinkDelta, e.ClosedAt, node, e.Id)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if s.live {
+		if _, err = tx.Exec("DELETE FROM connections WHERE ended>0"); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+type connection struct {
+	ID, Source, Destination, Domain, Network, Outbound, Rule string
+	Started, Ended, Up, Down                                 int64
+}
+
+func (s *store) connections(ctx context.Context, node, q, state string, offset, limit int) ([]connection, error) {
+	query := `SELECT id,source,destination,domain,network,outbound,rule,started,ended,up,down FROM connections WHERE node=?`
+	args := []any{node}
+	switch state {
+	case "active":
+		query += " AND ended=0"
+	case "closed":
+		query += " AND ended>0"
+	}
+	if q != "" {
+		query += ` AND instr(lower(domain||' '||destination||' '||source||' '||outbound||' '||rule),lower(?))>0`
+		args = append(args, q)
+	}
+	rows, err := s.QueryContext(ctx, query+" ORDER BY started DESC,id LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []connection{}
+	for rows.Next() {
+		var c connection
+		if err = rows.Scan(&c.ID, &c.Source, &c.Destination, &c.Domain, &c.Network, &c.Outbound, &c.Rule, &c.Started, &c.Ended, &c.Up, &c.Down); err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
+type point struct {
+	Up      float64 `json:"up"`
+	Down    float64 `json:"down"`
+	Samples int     `json:"samples"`
+}
+type history struct {
+	Points                 [60]point
+	Up, Down, Start, Width int64
+}
+
+func (s *store) history(ctx context.Context, node string, now time.Time, seconds int64) (history, error) {
+	h := history{Start: now.Unix() - seconds + 1, Width: seconds / 60}
+	rows, err := s.QueryContext(ctx, `SELECT (second-?)/? AS bucket,sum(up),sum(down),count(*)
+ FROM traffic WHERE node=? AND second BETWEEN ? AND ? GROUP BY bucket`, h.Start, h.Width, node, h.Start, now.Unix())
+	if err != nil {
+		return h, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var i, n int
+		var up, down int64
+		if err = rows.Scan(&i, &up, &down, &n); err != nil {
+			return h, err
+		}
+		h.Up += up
+		h.Down += down
+		h.Points[i] = point{float64(up) / float64(n), float64(down) / float64(n), n}
+	}
+	return h, rows.Err()
+}

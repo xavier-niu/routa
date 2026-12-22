@@ -1,0 +1,16 @@
+singboxd is an independent project. Original singboxd code is provided under
+the Apache License 2.0 (LICENSE). The combined application includes GPL
+components and is distributed under GPL version 3 (LICENSE.GPL-3.0).
+
+web/src/Spark.tsx, format.ts, hooks.ts and theme.ts are adapted from Linker
+https://github.com/chenhg5/linker/tree/94392ad5d263e4505a6c1a14b648ea0b3029bc45/web
+by the Linker contributors, GPL-3.0. Changes on 2026-12-22 include extracting
+the reusable helpers, adjusting formatting and renaming local storage keys.
+
+internal/daemon/started_service.proto and the two generated Go files are
+from SagerNet sing-box v1.14.6, unchanged.
+https://github.com/SagerNet/sing-box/tree/v1.14.6/daemon
+Copyright (C) 2022 by nekohasekai <contact-sagernet@sekai.icu>
+See internal/daemon/LICENSE for the upstream notice and additional terms.
+
+Source and build instructions: https://github.com/xavier-niu/singboxd

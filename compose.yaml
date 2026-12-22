@@ -1,0 +1,14 @@
+services:
+  singboxd:
+    image: ${SINGBOXD_IMAGE:-singboxd:latest}
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      SINGBOXD_PASSWORD: ${SINGBOXD_PASSWORD:?set SINGBOXD_PASSWORD in .env}
+    volumes:
+      - ./config.json:/config/config.json:ro
+      - history:/data
+volumes:
+  history:

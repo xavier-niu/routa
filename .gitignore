@@ -1,0 +1,11 @@
+.env
+config.json
+/data/
+/singboxd
+*.db*
+*.sqlite*
+web/node_modules/
+web/dist/*
+!web/dist/.keep
+*.tar
+*.tar.gz

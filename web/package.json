@@ -1,0 +1,20 @@
+{
+  "name": "singboxd",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && vite build && touch dist/.keep",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "lucide-react": "^0.577.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "vite": "^8.0.0"
+  }
+}
