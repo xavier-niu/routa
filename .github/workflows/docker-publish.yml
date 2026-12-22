@@ -1,4 +1,4 @@
-name: Build and publish singboxd
+name: Build and publish Routa
 
 on:
   push:
@@ -7,6 +7,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  TGGW_MESSAGES_URL: ${{ vars.TGGW_MESSAGES_URL || 'https://tggw.xavierniu.cc/api/messages' }}
 
 concurrency:
   group: docker-publish-${{ github.ref }}
@@ -17,8 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      PUBLISH: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' && github.ref == 'refs/heads/main' }}
-      NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME }}
+      PUBLISH: ${{ secrets.DOCKERHUB_TOKEN != '' && github.ref == 'refs/heads/main' }}
+      NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME || 'xavierniu' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,7 +31,7 @@ jobs:
         if: env.PUBLISH == 'true'
         uses: docker/login-action@v4
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          username: ${{ secrets.DOCKERHUB_USERNAME || 'xavierniu' }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - uses: docker/setup-buildx-action@v4
@@ -37,7 +40,7 @@ jobs:
         with:
           context: .
           load: true
-          tags: singboxd:latest
+          tags: routa:latest
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -47,26 +50,68 @@ jobs:
       - name: Check dashboard and export image
         run: |
           set -euo pipefail
-          docker run -d --name smoke -p 127.0.0.1:8080:8080 singboxd:latest -demo
+          docker run -d --name smoke -p 127.0.0.1:8080:8080 routa:latest -demo
           trap 'docker logs smoke && docker stop smoke' EXIT
           curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/healthz
-          curl -fsS http://127.0.0.1:8080/ | grep -q '<title>singboxd</title>'
-          curl -fsS http://127.0.0.1:8080/api/instances | jq -e '.demo and (.instances | length == 2)'
-          docker save singboxd:latest | gzip > singboxd-linux-amd64.tar.gz
+          curl -fsS http://127.0.0.1:8080/ | grep -q '<title>Routa</title>'
+          cookies="$RUNNER_TEMP/routa-cookies"
+          curl -fsS -c "$cookies" -H "X-Routa: 1" -H "Content-Type: application/json" \
+            -d '{"Email":"demo@admin.com","Password":"admin"}' http://127.0.0.1:8080/api/login | jq -e '.Role == "admin"'
+          curl -fsS -b "$cookies" http://127.0.0.1:8080/api/instances | jq -e '.demo and (.instances | length == 0)'
+          docker save routa:latest | gzip > routa-linux-amd64.tar.gz
 
       - uses: actions/upload-artifact@v4
         with:
-          name: singboxd-linux-amd64
-          path: singboxd-linux-amd64.tar.gz
+          name: routa-linux-amd64
+          path: routa-linux-amd64.tar.gz
           compression-level: 0
           retention-days: 30
           if-no-files-found: error
 
       - name: Publish the tested image to Docker Hub
+        id: publish
         if: env.PUBLISH == 'true'
         run: |
           set -euo pipefail
           for tag in "git-${GITHUB_SHA:0:7}" latest; do
-            docker tag singboxd:latest "$NAMESPACE/singboxd:$tag"
-            docker push "$NAMESPACE/singboxd:$tag"
+            docker tag routa:latest "$NAMESPACE/routa:$tag"
+            docker push "$NAMESPACE/routa:$tag"
           done
+          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$NAMESPACE/routa:latest" | grep -m1 '@sha256:' || true)"
+          echo "digest=${digest#*@sha256:}" >> "$GITHUB_OUTPUT"
+
+      # A Telegram message, whether the build worked or not. A gateway that is
+      # down must not turn a good build into a failed one.
+      - name: Notify tggw
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          TGGW_API_TOKEN: ${{ secrets.TGGW_API_TOKEN }}
+          STATUS: ${{ job.status }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TGGW_API_TOKEN" ]; then
+            echo "::warning::TGGW_API_TOKEN is not set; skipping the tggw message"
+            exit 0
+          fi
+          repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          image="${NAMESPACE:+$NAMESPACE/}routa"
+          lines=("<b>GitHub Actions</b>")
+          if [ "$STATUS" != success ]; then
+            lines+=("Docker image $image build failed")
+          elif [ "$PUBLISH" = true ]; then
+            lines+=("Docker image <a href=\"https://hub.docker.com/r/$image\">$image:latest</a> has been pushed")
+            if [ -n "$DIGEST" ]; then lines+=("digest: ${DIGEST:0:8}"); fi
+          else
+            lines+=("Docker image $image has been built, not pushed to Docker Hub")
+          fi
+          lines+=(
+            "commit: <a href=\"$repo_url/commit/$GITHUB_SHA\">${GITHUB_SHA:0:8}</a>"
+            "link: <a href=\"$repo_url/actions/runs/$GITHUB_RUN_ID\">GitHub Workflow</a>"
+          )
+          message="$(printf '%s\n' "${lines[@]}")"
+          curl -fsS --max-time 20 --retry 3 -X POST "$TGGW_MESSAGES_URL" \
+            -H "Authorization: Bearer $TGGW_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg text "$message" '{text: $text, parse_mode: "HTML"}')"

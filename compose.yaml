@@ -1,14 +1,24 @@
 services:
-  singboxd:
-    image: ${SINGBOXD_IMAGE:-singboxd:latest}
+  routa:
+    image: ${ROUTA_IMAGE:-routa:latest}
     build: .
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      SINGBOXD_PASSWORD: ${SINGBOXD_PASSWORD:?set SINGBOXD_PASSWORD in .env}
+      ROUTA_ADMIN_EMAIL: ${ROUTA_ADMIN_EMAIL:-admin@localhost}
+      ROUTA_ADMIN_PASSWORD: ${ROUTA_ADMIN_PASSWORD:-}
+      ROUTA_PASSWORD: ${ROUTA_PASSWORD:-}
+      ROUTA_SECRET: ${ROUTA_SECRET:-}
+      ROUTA_SECURE_COOKIES: "${ROUTA_SECURE_COOKIES:-0}"
+      ROUTA_ALLOW_PRIVATE_MODELS: "${ROUTA_ALLOW_PRIVATE_MODELS:-0}"
     volumes:
-      - ./config.json:/config/config.json:ro
+      - type: bind
+        source: ./config.json
+        target: /config/config.json
+        read_only: true
+        bind:
+          create_host_path: false
       - history:/data
 volumes:
   history:
