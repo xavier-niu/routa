@@ -3,16 +3,44 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"os"
+	"path"
+	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
-	pb "singboxd/internal/daemon"
+	pb "routa/internal/daemon"
 )
 
 type store struct {
 	*sql.DB
-	retention time.Duration
+	path      string
+	retention time.Duration // for nodes without their own
 	live      bool
+	keepMu    sync.RWMutex
+	keep      map[string]time.Duration
+}
+
+// setRetention gives a node its own retention. Zero returns it to the default.
+func (s *store) setRetention(node string, d time.Duration) {
+	s.keepMu.Lock()
+	defer s.keepMu.Unlock()
+	if d == 0 {
+		delete(s.keep, node)
+	} else {
+		s.keep[node] = d
+	}
+}
+
+func (s *store) retentionOf(node string) time.Duration {
+	s.keepMu.RLock()
+	defer s.keepMu.RUnlock()
+	if d, ok := s.keep[node]; ok {
+		return d
+	}
+	return s.retention
 }
 
 func openStore(path string, retention time.Duration) (*store, error) {
@@ -21,7 +49,7 @@ func openStore(path string, retention time.Duration) (*store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &store{DB: db, retention: retention}
+	s := &store{DB: db, path: path, retention: retention, keep: map[string]time.Duration{}}
 	_, err = db.Exec(`
  PRAGMA journal_mode=WAL;
  PRAGMA synchronous=NORMAL;
@@ -36,12 +64,20 @@ func openStore(path string, retention time.Duration) (*store, error) {
   PRIMARY KEY(node,id)
  ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS recent ON connections(node,started DESC,id);
- CREATE INDEX IF NOT EXISTS expiry ON connections(ended);
+ DROP INDEX IF EXISTS expiry;
+ CREATE INDEX IF NOT EXISTS node_expiry ON connections(node,ended);
  CREATE INDEX IF NOT EXISTS active ON connections(node,started DESC,id) WHERE ended=0;
  UPDATE connections SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended=0;
  `)
-	if err == nil {
-		err = s.expire(time.Now())
+	for _, column := range []string{"app", "chain"} {
+		if err != nil {
+			break
+		}
+		var exists bool
+		err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('connections') WHERE name=?)", column).Scan(&exists)
+		if err == nil && !exists {
+			_, err = db.Exec("ALTER TABLE connections ADD COLUMN " + column + " TEXT NOT NULL DEFAULT ''")
+		}
 	}
 	if err != nil {
 		db.Close()
@@ -50,13 +86,76 @@ func openStore(path string, retention time.Duration) (*store, error) {
 	return s, nil
 }
 
+// recordedNodes includes instances that were removed but still have history. It
+// skips from one node to the next in the index instead of reading every row.
+func (s *store) recordedNodes() ([]string, error) {
+	rows, err := s.Query(`WITH RECURSIVE
+ t(node) AS (SELECT min(node) FROM traffic UNION ALL
+  SELECT (SELECT min(node) FROM traffic WHERE node>t.node) FROM t WHERE t.node IS NOT NULL),
+ c(node) AS (SELECT min(node) FROM connections UNION ALL
+  SELECT (SELECT min(node) FROM connections WHERE node>c.node) FROM c WHERE c.node IS NOT NULL)
+ SELECT node FROM t WHERE node IS NOT NULL UNION SELECT node FROM c WHERE node IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var nodes []string
+	for rows.Next() {
+		var node string
+		if err = rows.Scan(&node); err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes, rows.Err()
+}
+
+// expire needs every node's retention, so call it only once they are set. It
+// deletes in batches because all other queries wait for the same connection.
 func (s *store) expire(now time.Time) error {
-	cutoff := now.Add(-s.retention)
-	if _, err := s.Exec("DELETE FROM traffic WHERE second < ?", cutoff.Unix()); err != nil {
+	const batch = 10000
+	nodes, err := s.recordedNodes()
+	if err != nil {
 		return err
 	}
-	_, err := s.Exec("DELETE FROM connections WHERE ended>0 AND ended < ?", cutoff.UnixMilli())
-	return err
+	for _, node := range nodes {
+		cutoff := now.Add(-s.retentionOf(node))
+		for _, q := range []struct {
+			query  string
+			cutoff int64
+		}{
+			{`DELETE FROM traffic WHERE node=?1 AND second IN
+ (SELECT second FROM traffic WHERE node=?1 AND second<?2 LIMIT ?3)`, cutoff.Unix()},
+			{`DELETE FROM connections WHERE node=?1 AND id IN
+ (SELECT id FROM connections WHERE node=?1 AND ended>0 AND ended<?2 LIMIT ?3)`, cutoff.UnixMilli()},
+		} {
+			for {
+				result, err := s.Exec(q.query, node, q.cutoff, batch)
+				if err != nil {
+					return err
+				}
+				if n, _ := result.RowsAffected(); n < batch {
+					break
+				}
+			}
+		}
+	}
+	return nil
+}
+
+type storage struct {
+	Bytes int64 // on disk, including the write-ahead log
+	Free  int64 // left by deleted rows and reused by new ones
+}
+
+func (s *store) storage(ctx context.Context) (storage, error) {
+	var v storage
+	err := s.QueryRowContext(ctx, `SELECT page_count*page_size, freelist_count*page_size
+ FROM pragma_page_count(), pragma_page_size(), pragma_freelist_count()`).Scan(&v.Bytes, &v.Free)
+	if wal, e := os.Stat(s.path + "-wal"); e == nil {
+		v.Bytes += wal.Size()
+	}
+	return v, err
 }
 
 func (s *store) sample(node string, t time.Time, v *pb.Status) error {
@@ -96,14 +195,15 @@ func (s *store) events(node string, batch *pb.ConnectionEvents, now time.Time) e
 			return err
 		}
 	}
-	cutoff := now.Add(-s.retention).UnixMilli()
+	cutoff := now.Add(-s.retentionOf(node)).UnixMilli()
 	for _, e := range batch.Events {
 		if c := e.Connection; c != nil {
 			end := max(e.ClosedAt, c.ClosedAt)
 			if end > 0 && end < cutoff {
 				continue
 			}
-			_, err = tx.Exec(`INSERT OR REPLACE INTO connections VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, node, c.Id, c.CreatedAt, end, c.Source, c.Destination, c.Domain, c.Network, c.Outbound, c.Rule, c.UplinkTotal, c.DownlinkTotal)
+			chain, _ := json.Marshal(c.ChainList)
+			_, err = tx.Exec(`INSERT OR REPLACE INTO connections(node,id,started,ended,source,destination,domain,network,outbound,rule,up,down,app,chain) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, node, c.Id, c.CreatedAt, end, c.Source, c.Destination, c.Domain, c.Network, c.Outbound, c.Rule, c.UplinkTotal, c.DownlinkTotal, appName(c.ProcessInfo), string(chain))
 		} else {
 			_, err = tx.Exec(`UPDATE connections SET up=up+?, down=down+?, ended=? WHERE node=? AND id=? AND ended=0`, e.UplinkDelta, e.DownlinkDelta, e.ClosedAt, node, e.Id)
 		}
@@ -120,12 +220,13 @@ func (s *store) events(node string, batch *pb.ConnectionEvents, now time.Time) e
 }
 
 type connection struct {
-	ID, Source, Destination, Domain, Network, Outbound, Rule string
-	Started, Ended, Up, Down                                 int64
+	Chain                                                         []string
+	ID, Source, Destination, Domain, Network, Outbound, Rule, App string
+	Started, Ended, Up, Down                                      int64
 }
 
 func (s *store) connections(ctx context.Context, node, q, state string, offset, limit int) ([]connection, error) {
-	query := `SELECT id,source,destination,domain,network,outbound,rule,started,ended,up,down FROM connections WHERE node=?`
+	query := `SELECT id,source,destination,domain,network,outbound,rule,app,chain,started,ended,up,down FROM connections WHERE node=?`
 	args := []any{node}
 	switch state {
 	case "active":
@@ -134,7 +235,7 @@ func (s *store) connections(ctx context.Context, node, q, state string, offset, 
 		query += " AND ended>0"
 	}
 	if q != "" {
-		query += ` AND instr(lower(domain||' '||destination||' '||source||' '||outbound||' '||rule),lower(?))>0`
+		query += ` AND instr(lower(domain||' '||destination||' '||source||' '||outbound||' '||rule||' '||app||' '||chain),lower(?))>0`
 		args = append(args, q)
 	}
 	rows, err := s.QueryContext(ctx, query+" ORDER BY started DESC,id LIMIT ? OFFSET ?", append(args, limit, offset)...)
@@ -145,8 +246,14 @@ func (s *store) connections(ctx context.Context, node, q, state string, offset, 
 	result := []connection{}
 	for rows.Next() {
 		var c connection
-		if err = rows.Scan(&c.ID, &c.Source, &c.Destination, &c.Domain, &c.Network, &c.Outbound, &c.Rule, &c.Started, &c.Ended, &c.Up, &c.Down); err != nil {
+		var chain string
+		if err = rows.Scan(&c.ID, &c.Source, &c.Destination, &c.Domain, &c.Network, &c.Outbound, &c.Rule, &c.App, &chain, &c.Started, &c.Ended, &c.Up, &c.Down); err != nil {
 			return nil, err
+		}
+		if chain != "" {
+			if err = json.Unmarshal([]byte(chain), &c.Chain); err != nil {
+				return nil, err
+			}
 		}
 		result = append(result, c)
 	}
@@ -182,4 +289,14 @@ func (s *store) history(ctx context.Context, node string, now time.Time, seconds
 		h.Points[i] = point{float64(up) / float64(n), float64(down) / float64(n), n}
 	}
 	return h, rows.Err()
+}
+
+func appName(p *pb.ProcessInfo) string {
+	if names := p.GetPackageNames(); len(names) > 0 {
+		return strings.Join(names, ", ")
+	}
+	if exe := p.GetProcessPath(); exe != "" {
+		return path.Base(strings.ReplaceAll(exe, `\`, "/"))
+	}
+	return ""
 }

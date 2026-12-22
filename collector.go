@@ -5,16 +5,18 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
-	pb "singboxd/internal/daemon"
+	pb "routa/internal/daemon"
 )
 
 type instance struct {
@@ -25,12 +27,14 @@ type instance struct {
 	Address     string `json:"address"`
 	Secret      string `json:"secret"`
 	TLS         bool   `json:"tls"`
+	Retention   int    `json:"retention_days,omitempty"` // 0 follows the global setting
 }
 
 type node struct {
+	shutdown                 func()
 	connectionsDB, trafficDB *store
 	cfg                      instance
-	db                       *store
+	days                     int
 	client                   pb.StartedServiceClient
 	mu                       sync.RWMutex
 	version                  string
@@ -85,7 +89,7 @@ func (n *node) start(ctx context.Context, wg *sync.WaitGroup) error {
 				if _, seen := n.failures[key]; !seen {
 					log.Printf("%s %s: %v", n.cfg.ID, key, err)
 				}
-				n.failures[key] = status.Code(err).String()
+				n.failures[key] = streamFailure(err)
 				if key == "status" {
 					n.last = time.Time{}
 				}
@@ -99,6 +103,14 @@ func (n *node) start(ctx context.Context, wg *sync.WaitGroup) error {
 		})
 	}
 	return nil
+}
+
+// gRPC wraps dial failures in Unavailable. Keep endpoint details out of the UI.
+func streamFailure(err error) string {
+	if status.Code(err) == codes.Unavailable && strings.Contains(err.Error(), "connect: connection refused") {
+		return "ConnectionRefused"
+	}
+	return status.Code(err).String()
 }
 
 func (n *node) watchStatus(ctx context.Context) error {
@@ -192,9 +204,6 @@ func (n *node) watchLogs(ctx context.Context) error {
 type action struct{ Action, ID, Group, Outbound string }
 
 func (n *node) control(ctx context.Context, a action) error {
-	if n.client == nil {
-		return n.demoAction(a)
-	}
 	ctx, cancel := context.WithTimeout(n.auth(ctx), 15*time.Second)
 	defer cancel()
 	var err error

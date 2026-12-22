@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
+	"golang.org/x/time/rate"
+
 	"embed"
 	"encoding/json"
 	"flag"
@@ -13,11 +13,13 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"regexp"
-	pb "singboxd/internal/daemon"
+	pb "routa/internal/daemon"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -40,16 +42,50 @@ func load(path string) (config, error) {
 	if err = json.Unmarshal(b, &c); err != nil {
 		return c, err
 	}
-	if len(c.Nodes) == 0 || c.Retention < 1 || c.Retention > 3650 {
-		return c, fmt.Errorf("configure at least one instance and retention_days between 1 and 3650")
+	return validate(c)
+}
+func normalizeEndpoint(v *instance) error {
+	v.Address = strings.TrimSpace(v.Address)
+	if strings.Contains(v.Address, "://") {
+		u, err := url.Parse(v.Address)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+			u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") ||
+			(u.EscapedPath() != "" && u.EscapedPath() != "/") || strings.ContainsAny(v.Address, "?#") {
+			return fmt.Errorf("use an HTTP or HTTPS endpoint without credentials, paths, queries or fragments")
+		}
+		v.TLS = u.Scheme == "https"
+		port := u.Port()
+		if port == "" {
+			port = "9090"
+			if v.TLS {
+				port = "443"
+			}
+		}
+		v.Address = net.JoinHostPort(u.Hostname(), port)
+	}
+	host, port, err := net.SplitHostPort(v.Address)
+	num, e := strconv.Atoi(port)
+	if err != nil || host == "" || strings.ContainsAny(host, "/@?# ") || e != nil || num < 1 || num > 65535 {
+		return fmt.Errorf("use an HTTP or HTTPS URL or host:port")
+	}
+	return nil
+}
+
+func validate(c config) (config, error) {
+	if c.Retention < 1 || c.Retention > 3650 {
+		return c, fmt.Errorf("configure retention_days between 1 and 3650")
 	}
 	seen := map[string]bool{}
 	valid := regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
 	for i, v := range c.Nodes {
-		host, port, err := net.SplitHostPort(v.Address)
-		num, _ := strconv.Atoi(port)
-		if err != nil || host == "" || num < 1 || num > 65535 || !valid.MatchString(v.ID) || seen[v.ID] || v.Secret == "" {
-			return c, fmt.Errorf("instance %d needs a unique id, host:port and secret", i+1)
+		if err := normalizeEndpoint(&c.Nodes[i]); err != nil {
+			return c, fmt.Errorf("instance %d: %w", i+1, err)
+		}
+		if !valid.MatchString(v.ID) || seen[v.ID] || v.Secret == "" {
+			return c, fmt.Errorf("instance %d needs a unique id and secret", i+1)
+		}
+		if v.Retention < 0 || v.Retention > 3650 {
+			return c, fmt.Errorf("configure retention_days between 1 and 3650 for %s", v.ID)
 		}
 		if v.Connections == "" {
 			c.Nodes[i].Connections = "live"
@@ -76,14 +112,24 @@ func load(path string) (config, error) {
 }
 
 type server struct {
-	nodes     []*node
-	retention int
-	demo      bool
+	mu         sync.RWMutex
+	ctx        context.Context
+	db         *store
+	keys       *sealer
+	setup      string
+	authMu     sync.Mutex
+	loginLimit *rate.Limiter
+	external   http.Handler
+	chats      sync.Map
+	nodes      []*node
+	retention  int
+	demo       bool
 }
 type summary struct {
 	Connections, Traffic string
 	ID, Name, Version    string
 	Online               bool
+	RetentionDays        int
 	Status               *pb.Status
 	Errors               map[string]string
 }
@@ -91,7 +137,7 @@ type summary struct {
 func (n *node) summary() summary {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
-	return summary{n.cfg.Connections, n.cfg.Traffic, n.cfg.ID, n.cfg.Name, n.version, time.Since(n.last) < 6*time.Second, n.status, maps.Clone(n.failures)}
+	return summary{n.cfg.Connections, n.cfg.Traffic, n.cfg.ID, n.cfg.Name, n.version, time.Since(n.last) < 6*time.Second, n.days, n.status, maps.Clone(n.failures)}
 }
 
 func send(w http.ResponseWriter, v any, err error) {
@@ -104,142 +150,153 @@ func send(w http.ResponseWriter, v any, err error) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func (s *server) handler(password string) http.Handler {
+func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
+	s.authRoutes(mux)
+	s.agentRoutes(mux)
+	mux.HandleFunc("GET /api/manage", s.manage)
+	mux.HandleFunc("POST /api/manage", s.manage)
+	mux.HandleFunc("PUT /api/manage/{id}", s.manage)
+	mux.HandleFunc("DELETE /api/manage/{id}", s.manage)
+	mux.HandleFunc("GET /api/storage", func(w http.ResponseWriter, r *http.Request) {
+		v, err := s.db.storage(r.Context())
+		send(w, v, err)
+	})
+	s.external = s.mcpHandler()
 	files, _ := fs.Sub(ui, "web/dist")
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/instances", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
 		list := []summary{}
 		for _, n := range s.nodes {
 			list = append(list, n.summary())
 		}
 		send(w, map[string]any{"instances": list, "demo": s.demo, "days": s.retention}, nil)
 	})
-	for _, n := range s.nodes {
-		prefix := "/api/" + n.cfg.ID + "/"
-		mux.HandleFunc("GET "+prefix+"history", func(w http.ResponseWriter, r *http.Request) {
-			seconds, _ := strconv.ParseInt(r.URL.Query().Get("seconds"), 10, 64)
-			switch seconds {
-			case 60, 900, 3600, 86400, 604800:
-			default:
-				seconds = 60
-			}
-			data, err := n.trafficDB.history(r.Context(), n.cfg.ID, time.Now().Add(-time.Second), seconds)
-			send(w, data, err)
-		})
-		mux.HandleFunc("GET "+prefix+"connections", func(w http.ResponseWriter, r *http.Request) {
-			if n.cfg.Connections == "off" {
-				send(w, []connection{}, nil)
+	route := func(pattern string, fn func(http.ResponseWriter, *http.Request, *node)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			s.mu.RLock()
+			defer s.mu.RUnlock()
+			n := s.find(r.PathValue("id"))
+			if n == nil {
+				http.NotFound(w, r)
 				return
 			}
-			q := r.URL.Query()
-			off, _ := strconv.Atoi(q.Get("offset"))
-			data, err := n.connectionsDB.connections(r.Context(), n.cfg.ID, q.Get("q"), q.Get("state"), max(off, 0), 51)
-			send(w, data, err)
-		})
-		mux.HandleFunc("GET "+prefix+"groups", func(w http.ResponseWriter, r *http.Request) {
-			n.mu.RLock()
-			data := n.groups
-			n.mu.RUnlock()
-			send(w, data, nil)
-		})
-		mux.HandleFunc("GET "+prefix+"logs", func(w http.ResponseWriter, r *http.Request) {
-			n.mu.RLock()
-			data := append([]message{}, n.logs...)
-			n.mu.RUnlock()
-			send(w, data, nil)
-		})
-		mux.HandleFunc("POST "+prefix+"control", func(w http.ResponseWriter, r *http.Request) {
-			var a action
-			if r.Header.Get("X-Singboxd") != "1" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&a) != nil {
-				http.Error(w, "Invalid request", 400)
-				return
-			}
-			send(w, struct{}{}, n.control(r.Context(), a))
+			fn(w, r, n)
 		})
 	}
-	expected := sha256.Sum256([]byte(password))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
-		if r.URL.Path == "/healthz" {
-			w.WriteHeader(204)
-			return
+	route("GET /api/{id}/history", func(w http.ResponseWriter, r *http.Request, n *node) {
+		seconds, _ := strconv.ParseInt(r.URL.Query().Get("seconds"), 10, 64)
+		switch seconds {
+		case 60, 900, 3600, 86400, 604800:
+		default:
+			seconds = 60
 		}
-		user, pass, ok := r.BasicAuth()
-		got := sha256.Sum256([]byte(pass))
-		if !s.demo && (!ok || user != "admin" || subtle.ConstantTimeCompare(expected[:], got[:]) != 1) {
-			w.Header().Set("WWW-Authenticate", `Basic realm="singboxd"`)
-			http.Error(w, "Authentication required", 401)
-			return
-		}
-		mux.ServeHTTP(w, r)
+		data, err := n.trafficDB.history(r.Context(), n.cfg.ID, time.Now().Add(-time.Second), seconds)
+		send(w, data, err)
 	})
+	route("GET /api/{id}/connections", func(w http.ResponseWriter, r *http.Request, n *node) {
+		if n.cfg.Connections == "off" {
+			send(w, []connection{}, nil)
+			return
+		}
+		q := r.URL.Query()
+		off, _ := strconv.Atoi(q.Get("offset"))
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		if limit < 1 {
+			limit = 51
+		}
+		data, err := n.connectionsDB.connections(r.Context(), n.cfg.ID, q.Get("q"), q.Get("state"), max(off, 0), min(limit, 5000))
+		send(w, data, err)
+	})
+	route("GET /api/{id}/activity", func(w http.ResponseWriter, r *http.Request, n *node) {
+		if n.cfg.Connections == "off" {
+			send(w, []activity{}, nil)
+			return
+		}
+		state := "active"
+		if n.cfg.Connections == "record" && r.URL.Query().Get("state") == "recent" {
+			state = ""
+		}
+		rows, err := n.connectionsDB.connections(r.Context(), n.cfg.ID, "", state, 0, 5000)
+		send(w, summarizeActivity(rows, r.URL.Query().Get("by")), err)
+	})
+	route("GET /api/{id}/groups", func(w http.ResponseWriter, r *http.Request, n *node) {
+		n.mu.RLock()
+		data := n.groups
+		n.mu.RUnlock()
+		send(w, data, nil)
+	})
+	route("GET /api/{id}/logs", func(w http.ResponseWriter, r *http.Request, n *node) {
+		n.mu.RLock()
+		data := append([]message{}, n.logs...)
+		n.mu.RUnlock()
+		send(w, data, nil)
+	})
+	route("POST /api/{id}/control", func(w http.ResponseWriter, r *http.Request, n *node) {
+		var a action
+		if r.Header.Get("X-Routa") != "1" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&a) != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		send(w, struct{}{}, n.control(r.Context(), a))
+	})
+	return s.protect(mux)
 }
 
 func main() {
 	addr := flag.String("addr", ":8080", "HTTP listen address")
 	path := flag.String("config", "config.json", "instance configuration")
-	dbfile := flag.String("db", "singboxd.db", "database path")
-	demo := flag.Bool("demo", false, "serve simulated data only")
+	dbfile := flag.String("db", "routa.db", "database path")
+	demo := flag.Bool("demo", false, "start with a separate database and add real instances through the dashboard")
 	flag.Parse()
-	password := os.Getenv("SINGBOXD_PASSWORD")
-	var c config
-	var err error
+	password := os.Getenv("ROUTA_ADMIN_PASSWORD")
+	if password == "" {
+		password = os.Getenv("ROUTA_PASSWORD")
+	}
+	email := os.Getenv("ROUTA_ADMIN_EMAIL")
+	days := 30
 	if *demo {
-		c = config{7, []instance{{ID: "tokyo", Name: "Tokyo"}, {ID: "frankfurt", Name: "Frankfurt"}}}
-		*dbfile += ".demo"
-	} else {
-		if password == "" {
-			log.Fatal("set SINGBOXD_PASSWORD")
-		}
-		c, err = load(*path)
-		if err != nil {
+		// Keep legacy simulated data and shared demo accounts isolated.
+		*dbfile += ".demo-live"
+		days = 7
+	} else if *path != "" {
+		if b, err := os.ReadFile(*path); err == nil {
+			c := config{Retention: 30}
+			if err = json.Unmarshal(b, &c); err != nil || c.Retention < 1 || c.Retention > 3650 {
+				log.Fatal("invalid configuration or retention_days")
+			}
+			days = c.Retention
+		} else if !os.IsNotExist(err) {
 			log.Fatal(err)
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	db, err := openStore(*dbfile, time.Duration(c.Retention)*24*time.Hour)
+	db, err := openStore(*dbfile, time.Duration(days)*24*time.Hour)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	s := &server{retention: c.Retention, demo: *demo}
-	var wg sync.WaitGroup
-	for i, v := range c.Nodes {
-		n := &node{cfg: v, db: db, failures: map[string]string{}}
-		n.connectionsDB, n.trafficDB = db, db
-		if *demo {
-			n.cfg.Traffic = "record"
-			n.cfg.Connections = "record"
-		}
-		if n.cfg.Traffic == "live" || n.cfg.Connections == "live" {
-			ram, err := openStore(":memory:", time.Minute*2)
-			if err != nil {
-				log.Fatal(err)
-			}
-			defer ram.Close()
-			ram.live = true
-			if n.cfg.Traffic == "live" {
-				n.trafficDB = ram
-			}
-			if n.cfg.Connections == "live" {
-				n.connectionsDB = ram
-			}
-		}
-		s.nodes = append(s.nodes, n)
-		if *demo {
-			if err = n.seed(i); err != nil {
-				log.Fatal(err)
-			}
-			wg.Go(func() { n.simulate(ctx, i) })
-		} else if err = n.start(ctx, &wg); err != nil {
-			log.Fatal(err)
-		}
+	key, err := LoadSecret(os.Getenv("ROUTA_SECRET"), *dbfile+".key")
+	if err != nil {
+		log.Fatal(err)
 	}
-	srv := &http.Server{Addr: *addr, Handler: s.handler(password), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second}
+	keys, err := newSealer(key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &server{db: db, retention: days, demo: *demo, keys: keys}
+	if err = s.accounts(email, password); err != nil {
+		log.Fatal(err)
+	}
+	if err = s.initialize(ctx, *path); err != nil {
+		log.Fatal(err)
+	}
+	defer s.close()
+	var wg sync.WaitGroup
+	srv := &http.Server{Addr: *addr, Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 150 * time.Second, IdleTimeout: 90 * time.Second}
 	wg.Go(func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
@@ -257,7 +314,7 @@ func main() {
 			}
 		}
 	})
-	log.Printf("singboxd listening on %s (%d instances, demo=%t)", *addr, len(s.nodes), *demo)
+	log.Printf("Routa listening on %s (%d instances, demo=%t)", *addr, len(s.nodes), *demo)
 	if err = srv.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	pb "singboxd/internal/daemon"
-	"strings"
+	pb "routa/internal/daemon"
 	"testing"
 	"time"
 )
@@ -77,6 +75,54 @@ func TestHistoryAndRetention(t *testing.T) {
 		t.Fatal("expired traffic", count)
 	}
 }
+
+func TestRetentionPerNode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	s := database(t, path)
+	now := time.Now()
+	fill := func() {
+		tx, err := s.Begin()
+		check(t, err)
+		for _, node := range []string{"day", "removed", "year"} {
+			for i := range 12000 { // more than one batch, all two days old
+				_, err = tx.Exec("INSERT OR REPLACE INTO traffic VALUES(?,?,1,1)", node, now.Unix()-2*86400-int64(i))
+				check(t, err)
+			}
+			_, err = tx.Exec("INSERT OR REPLACE INTO connections(node,id,started,ended) VALUES(?,'old',1,?),(?,'open',1,0)", node, now.UnixMilli()-2*86400_000, node)
+			check(t, err)
+		}
+		check(t, tx.Commit())
+	}
+	count := func(node string) (traffic, closed, open int) {
+		check(t, s.QueryRow("SELECT (SELECT count(*) FROM traffic WHERE node=?1),(SELECT count(*) FROM connections WHERE node=?1 AND ended>0),(SELECT count(*) FROM connections WHERE node=?1 AND ended=0)", node).Scan(&traffic, &closed, &open))
+		return
+	}
+	fill()
+	// Opening the file must not expire anything before retention is known.
+	check(t, s.Close())
+	s = database(t, path)
+	if n, _, _ := count("year"); n != 12000 {
+		t.Fatal("history lost on restart", n)
+	}
+	fill()
+	s.setRetention("day", 24*time.Hour)
+	s.setRetention("year", 360*24*time.Hour)
+	check(t, s.expire(now))
+	for node, want := range map[string][3]int{"day": {0, 0, 1}, "removed": {0, 0, 1}, "year": {12000, 1, 1}} {
+		if a, b, c := count(node); [3]int{a, b, c} != want {
+			t.Fatal(node, a, b, c)
+		}
+	}
+	size, err := s.storage(t.Context())
+	check(t, err)
+	if size.Bytes < 1<<16 || size.Free <= 0 || size.Free >= size.Bytes {
+		t.Fatal(size)
+	}
+	s.setRetention("year", 0)
+	if s.retentionOf("year") != 24*time.Hour {
+		t.Fatal("default retention not restored")
+	}
+}
 func TestLiveOnly(t *testing.T) {
 	s := database(t, ":memory:")
 	s.live = true
@@ -110,31 +156,57 @@ func TestConfig(t *testing.T) {
 	if c.Retention != 30 || c.Nodes[0].Connections != "live" || c.Nodes[0].Traffic != "record" {
 		t.Fatal("wrong defaults")
 	}
-	for _, bad := range []string{`{"instances":[` + one + "," + one + `]}`, `{"instances":[` + one + `],"retention_days":-1}`, `{"instances":[]}`, `{"instances":[{"id":"../bad"}]}`} {
+	for _, bad := range []string{`{"instances":[` + one + "," + one + `]}`, `{"instances":[` + one + `],"retention_days":-1}`, `{"instances":[{"id":"../bad"}]}`} {
 		check(t, os.WriteFile(file, []byte(bad), 0600))
 		if _, err := load(file); err == nil {
 			t.Fatal("invalid config accepted")
 		}
 	}
 }
-func TestAuthentication(t *testing.T) {
-	n := &node{cfg: instance{ID: "test", Secret: "private-secret", Connections: "off"}}
-	h := (&server{nodes: []*node{n}}).handler("password")
-	for _, tc := range []struct {
-		method, path string
-		login        bool
-		code         int
-	}{
-		{"GET", "/api/instances", false, 401}, {"GET", "/api/instances", true, 200}, {"GET", "/healthz", false, 204}, {"GET", "/api/test/connections", true, 200}, {"POST", "/api/test/control", true, 400},
-	} {
-		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{}"))
-		if tc.login {
-			r.SetBasicAuth("admin", "password")
+
+func TestActivity(t *testing.T) {
+	s := database(t, ":memory:")
+	now := time.Now()
+	c := &pb.Connection{Id: "one", Source: "[::1]:9000", Domain: "Example.org.", DownlinkTotal: 9, ProcessInfo: &pb.ProcessInfo{ProcessPath: `C:\Apps\test.exe`}}
+	check(t, s.events("n", &pb.ConnectionEvents{Events: []*pb.ConnectionEvent{{Connection: c}}}, now))
+	rows := list(t, s, "n")
+	if len(rows) != 1 || rows[0].App != "test.exe" {
+		t.Fatal(rows)
+	}
+	rows = append(rows, connection{Source: "[::1]:8888", Domain: "example.org", Up: 5, Ended: 42})
+	for _, kind := range []string{"Devices", "Sites"} {
+		a := summarizeActivity(rows, kind)
+		if len(a) != 1 || a[0].Count != 2 || a[0].Active != 1 || a[0].Down != 9 || a[0].Up != 5 || len(a[0].Examples) != 1 {
+			t.Fatal(a)
 		}
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != tc.code || strings.Contains(w.Body.String(), n.cfg.Secret) {
-			t.Fatalf("%s: %d", tc.path, w.Code)
-		}
+	}
+	if len(summarizeActivity(rows, "Apps")) != 2 || appName(&pb.ProcessInfo{PackageNames: []string{"app.test"}}) != "app.test" {
+		t.Fatal("app grouping")
+	}
+}
+
+func TestDeviceDestinations(t *testing.T) {
+	a := summarizeActivity([]connection{
+		{Source: "10.0.0.1:70", Destination: "[2001:db8::1]:443", Domain: "Example.com", Down: 100},
+		{Source: "10.0.0.1:80", Destination: "[2001:db8::1]:80", Domain: "other.test", Up: 40, Ended: 1},
+		{Source: "10.0.0.1:90", Destination: "example.org:443"},
+		{Source: "10.0.0.2:71", Destination: "192.0.2.1:443"},
+	}, "Devices")
+	if len(a) != 2 || len(a[0].Destinations) != 1 || a[0].MissingIP != 1 || a[1].Destinations[0].IP != "192.0.2.1" {
+		t.Fatal(a)
+	}
+	d := a[0].Destinations[0]
+	if d.Count != 2 || d.Active != 1 || d.IP != "2001:db8::1" || len(d.Domains) != 2 || d.Up != 40 || d.Down != 100 {
+		t.Fatal(d)
+	}
+}
+
+func TestStoredRouteChain(t *testing.T) {
+	s := database(t, ":memory:")
+	c := &pb.Connection{Id: "r", Source: "10.0.0.1:80", Destination: "192.0.2.5:443", Outbound: "Tokyo", ChainList: []string{"Tokyo", "Media"}, DownlinkTotal: 42}
+	check(t, s.events("n", &pb.ConnectionEvents{Events: []*pb.ConnectionEvent{{Connection: c}}}, time.Now()))
+	d := summarizeActivity(list(t, s, "n"), "Devices")[0].Destinations[0]
+	if len(d.Routes) != 1 || d.Routes[0].Chain[1] != "Media" || d.Routes[0].Down != 42 {
+		t.Fatal(d)
 	}
 }
