@@ -230,8 +230,9 @@ export function Connections({
         )}
         {data && data.length >= rowLimit && (
           <p className="notice">
-            Showing the newest {rowLimit.toLocaleString()} matches. Search to
-            reach older connections.
+            Showing {rowLimit.toLocaleString()} matches
+            {state === "all" ? ": open ones first, then the newest closed" : ", newest first"}.
+            Search to reach older connections.
           </p>
         )}
         {error && data && (

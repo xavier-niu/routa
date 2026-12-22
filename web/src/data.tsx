@@ -25,7 +25,7 @@ type Audit = {
   active: Set<string>; // devices with a connection in the last 15 minutes
   ready: boolean;
   error: boolean;
-  oldest?: number; // set when older connections did not fit
+  oldest?: number; // set when older closed connections did not fit
   from: number;
   to: number;
   range: string;
@@ -79,7 +79,9 @@ export function AuditProvider({
     const from = to - Number(range) * 1000;
     const all = (data ?? []).map(toFlow);
     const flows = all.filter((f) => !f.Ended || f.Ended >= from);
-    const last = all[all.length - 1]?.Started;
+    // Open connections come first, whatever their age, then the closed ones.
+    const end = all[all.length - 1];
+    const last = end?.Ended ? end.Started : to;
     return {
       from,
       to,

@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	pb "routa/internal/daemon"
+	"strings"
 	"testing"
 	"time"
 )
@@ -208,5 +210,48 @@ func TestStoredRouteChain(t *testing.T) {
 	d := summarizeActivity(list(t, s, "n"), "Devices")[0].Destinations[0]
 	if len(d.Routes) != 1 || d.Routes[0].Chain[1] != "Media" || d.Routes[0].Down != 42 {
 		t.Fatal(d)
+	}
+}
+
+// A transfer open for hours must not fall behind newer, closed connections.
+func TestOpenConnectionsComeFirst(t *testing.T) {
+	s := database(t, filepath.Join(t.TempDir(), "history.db"))
+	now := time.Now()
+	batch := &pb.ConnectionEvents{}
+	add := func(id string, age time.Duration, closed bool) {
+		c := &pb.Connection{Id: id, CreatedAt: now.Add(-age).UnixMilli()}
+		if closed {
+			c.ClosedAt = now.UnixMilli()
+		}
+		batch.Events = append(batch.Events, &pb.ConnectionEvent{Connection: c})
+	}
+	add("upload", 9*time.Hour, false)
+	add("a", 4*time.Minute, true)
+	add("b", 3*time.Minute, true)
+	add("chat", 2*time.Minute, false)
+	add("c", time.Minute, true)
+	check(t, s.events("us", batch, now))
+	for _, x := range []struct {
+		offset, limit int
+		want          string
+	}{
+		{0, 5, "chat upload c b a"},
+		{0, 3, "chat upload c"},
+		{0, 1, "chat"},
+		{1, 2, "upload c"},
+		{2, 2, "c b"},
+		{3, 9, "b a"},
+		{5, 9, ""},
+		{math.MaxInt, 9, ""},
+	} {
+		rows, err := s.openFirst(t.Context(), "us", "", x.offset, x.limit)
+		check(t, err)
+		ids := []string{}
+		for _, c := range rows {
+			ids = append(ids, c.ID)
+		}
+		if got := strings.Join(ids, " "); got != x.want {
+			t.Errorf("offset %d, limit %d: got %q, want %q", x.offset, x.limit, got, x.want)
+		}
 	}
 }

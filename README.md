@@ -170,7 +170,8 @@ decryption of instance secrets and model keys.
 Overview shows the traffic, the path it takes from device to rule to outbound,
 when each device was active, and how the policy groups share it. Point at a
 device, rule or outbound to follow its traffic all the way; select it to open
-the connections behind it. The charts cover the newest 5,000 connections. Set
+the connections behind it. The charts cover 5,000 connections: every open one,
+however long ago it started, then the newest closed ones. Set
 Connections to Record for the instance, because live-only instances only know
 what is open now. Device names are saved in your browser and are not shared
 with other accounts.
@@ -180,7 +181,7 @@ rest. It lists the device, site, route, bytes and duration of every
 connection, with a heading and a histogram for each hour. The list holds still while you
 read it, and new connections wait behind a button. Sort by any column, filter by device or outbound, and select
 a row to follow it from device to site. Search covers all recorded history and
-returns the newest 5,000 matches. Filters are part of the address, so you can
+returns up to 5,000 matches, open ones first. Filters are part of the address, so you can
 share a link.
 
 Devices and Sites group the same connections and show when each was active.

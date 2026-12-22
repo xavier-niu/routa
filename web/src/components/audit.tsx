@@ -84,8 +84,8 @@ export function Coverage() {
   if (oldest)
     return (
       <p className="notice">
-        Showing the newest {rowLimit.toLocaleString()} connections, back to{" "}
-        {clock(oldest)}. Older ones in this range are in{" "}
+        Showing {rowLimit.toLocaleString()} connections: all open ones, and
+        closed ones back to {clock(oldest)}. Older ones in this range are in{" "}
         <a href={link("Connections")}>Connections</a> when you search.
       </p>
     );

@@ -232,7 +232,9 @@ func (s *store) connections(ctx context.Context, node, q, state string, offset, 
 	case "active":
 		query += " AND ended=0"
 	case "closed":
-		query += " AND ended>0"
+		// The plus keeps SQLite on the index ordered by start. By end, it
+		// would sort the whole history to return one page.
+		query += " AND +ended>0"
 	}
 	if q != "" {
 		query += ` AND instr(lower(domain||' '||destination||' '||source||' '||outbound||' '||rule||' '||app||' '||chain),lower(?))>0`
@@ -258,6 +260,36 @@ func (s *store) connections(ctx context.Context, node, q, state string, offset, 
 		result = append(result, c)
 	}
 	return result, rows.Err()
+}
+
+// openFirst lists every open connection before the closed ones, each newest
+// first. Ordered by start alone, a transfer that has been open for hours would
+// be the first to fall outside the limit. Two queries let each use its index.
+func (s *store) openFirst(ctx context.Context, node, q string, offset, limit int) ([]connection, error) {
+	open, err := s.connections(ctx, node, q, "active", 0, -1)
+	if err != nil {
+		return nil, err
+	}
+	skip := min(offset, len(open))
+	page := open[skip:]
+	if len(page) >= limit {
+		return page[:limit], nil
+	}
+	closed, err := s.connections(ctx, node, q, "closed", offset-skip, limit-len(page))
+	if err != nil {
+		return nil, err
+	}
+	// One may have closed between the two queries.
+	seen := make(map[string]bool, len(open))
+	for _, c := range open {
+		seen[c.ID] = true
+	}
+	for _, c := range closed {
+		if !seen[c.ID] {
+			page = append(page, c)
+		}
+	}
+	return page, nil
 }
 
 type point struct {

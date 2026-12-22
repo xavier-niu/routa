@@ -207,7 +207,15 @@ func (s *server) handler() http.Handler {
 		if limit < 1 {
 			limit = 51
 		}
-		data, err := n.connectionsDB.connections(r.Context(), n.cfg.ID, q.Get("q"), q.Get("state"), max(off, 0), min(limit, 5000))
+		off, limit = max(off, 0), min(limit, 5000)
+		var data []connection
+		var err error
+		switch state := q.Get("state"); state {
+		case "active", "closed":
+			data, err = n.connectionsDB.connections(r.Context(), n.cfg.ID, q.Get("q"), state, off, limit)
+		default:
+			data, err = n.connectionsDB.openFirst(r.Context(), n.cfg.ID, q.Get("q"), off, limit)
+		}
 		send(w, data, err)
 	})
 	route("GET /api/{id}/activity", func(w http.ResponseWriter, r *http.Request, n *node) {
@@ -215,11 +223,13 @@ func (s *server) handler() http.Handler {
 			send(w, []activity{}, nil)
 			return
 		}
-		state := "active"
+		var rows []connection
+		var err error
 		if n.cfg.Connections == "record" && r.URL.Query().Get("state") == "recent" {
-			state = ""
+			rows, err = n.connectionsDB.openFirst(r.Context(), n.cfg.ID, "", 0, 5000)
+		} else {
+			rows, err = n.connectionsDB.connections(r.Context(), n.cfg.ID, "", "active", 0, 5000)
 		}
-		rows, err := n.connectionsDB.connections(r.Context(), n.cfg.ID, "", state, 0, 5000)
 		send(w, summarizeActivity(rows, r.URL.Query().Get("by")), err)
 	})
 	route("GET /api/{id}/groups", func(w http.ResponseWriter, r *http.Request, n *node) {
