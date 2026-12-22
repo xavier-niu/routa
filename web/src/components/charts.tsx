@@ -474,7 +474,7 @@ export function Rhythm() {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [open, toggle] = useState(false);
   // Names go above where there is no room beside the squares.
-  const stacked = width < 560;
+  const stacked = width < 540;
   const week = range === "604800", minutes = range === "3600";
   // One line per device: 24 clock hours, 7 days in quarters, or an hour in steps
   // of two minutes.
@@ -538,14 +538,18 @@ export function Rhythm() {
     week
       ? i % 4 === 0 && (stacked ? new Date(t).toLocaleDateString(undefined, { weekday: "short" }) : dayName(t))
       : minutes
-        ? i < 28 && new Date(t).getMinutes() % 10 === 0 && time(t)
+        ? i < 27 && new Date(t).getMinutes() % 10 === 0 && time(t)
         : (starts.length - 1 - i) % 3 === 0 && two(new Date(t).getHours());
   // A week leaves a little more room between days.
   const line = {
     gridTemplateColumns: week
-      ? `repeat(7, ${"minmax(0, 14px) ".repeat(4)} 2px)`
-      : `repeat(${starts.length}, minmax(0, 14px))`,
+      ? `repeat(7, ${"var(--cell) ".repeat(4)} 2px)`
+      : `repeat(${starts.length}, var(--cell))`,
   };
+  // As large as the card allows beside the names and totals.
+  const gap = stacked ? 2 : 4;
+  const taken = (week ? 34 * gap + 14 : (starts.length - 1) * gap) + (stacked ? 0 : 268);
+  const cell = Math.max(6, Math.min(22, Math.floor((10 * (width - taken)) / starts.length) / 10));
   const spot = (i: number) => (week ? { gridColumn: i + 1 + Math.floor(i / 4) } : undefined);
   return (
     <section className="panel">
@@ -555,7 +559,7 @@ export function Rhythm() {
           <a className="more" href={link("Devices")}>All {devices.length}</a>
         )}
       </header>
-      <div className={stacked ? "chart rhythm stacked" : "chart rhythm"} ref={ref}>
+      <div className={stacked ? "chart rhythm stacked" : "chart rhythm"} ref={ref} style={{ "--cell": cell + "px" } as CSSProperties}>
         <ol>
           {shown.map((d) => {
             const all = [...d.squares.values()];
@@ -577,18 +581,20 @@ export function Rhythm() {
             </span>
           </li>
         </ol>
-        {listed.length > 6 && (
-          <button type="button" className="unfold" aria-expanded={open} onClick={() => toggle(!open)}>
-            <ChevronDown size={15} aria-hidden />
-            {open ? "Show fewer" : count(listed.length - shown.length, "more device")}
-          </button>
-        )}
-        <p className="scale sub">
-          Less
-          {[0, 1, 2, 3, 4].map((n) => <i key={n} className={"l" + n} />)}
-          More
-          {oldest && starts[0] < oldest && <span className="key"><i className="unknown" />Not loaded</span>}
-        </p>
+        <div className="rhythm-foot">
+          {listed.length > 6 && (
+            <button type="button" className="unfold" aria-expanded={open} onClick={() => toggle(!open)}>
+              <ChevronDown size={15} aria-hidden />
+              {open ? "Show fewer" : count(listed.length - shown.length, "more device")}
+            </button>
+          )}
+          <p className="scale sub">
+            Less
+            {[0, 1, 2, 3, 4].map((n) => <i key={n} className={"l" + n} />)}
+            More
+            {oldest && starts[0] < oldest && <span className="key"><i className="unknown" />Not loaded</span>}
+          </p>
+        </div>
         {note}
       </div>
     </section>
