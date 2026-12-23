@@ -776,6 +776,7 @@ i.down {
 }
 
 .donut {
+  container-type: inline-size;
   position: relative;
   width: 172px;
   margin: 8px auto 18px;
@@ -807,10 +808,18 @@ i.down {
   pointer-events: none;
 }
 .donut strong {
-  font-size: 23px;
+  font-size: clamp(17px, 16.5cqw, 23px);
   font-weight: 650;
   line-height: 1.25;
   letter-spacing: -0.025em;
+}
+/* The name stays clear of the ring, however small that is. */
+.donut p > :not(strong) {
+  max-width: 60cqw;
+  overflow: hidden;
+  font-size: clamp(11px, 11cqw, 13px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .share li {
   position: relative;
@@ -948,7 +957,7 @@ i.down {
 /* Rows as close as the squares in them, so the list reads as one picture. */
 .rhythm ol {
   display: grid;
-  grid-template-columns: 20px fit-content(172px) max-content max-content;
+  grid-template-columns: 8px fit-content(172px) max-content max-content;
   grid-auto-rows: max(20px, var(--cell) + 4px);
   justify-content: center;
   gap: 0 12px;
@@ -958,22 +967,6 @@ i.down {
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
   align-items: center;
-}
-.rhythm .mark {
-  width: 18px;
-  height: 18px;
-  border-radius: 6px;
-}
-.rhythm .mark svg {
-  width: 11px;
-  height: 11px;
-}
-.rhythm .mark .dot {
-  right: -2px;
-  bottom: -2px;
-  width: 5px;
-  height: 5px;
-  border-width: 1.5px;
 }
 .rhythm li > a {
   overflow: hidden;
@@ -990,7 +983,7 @@ i.down {
   text-align: right;
 }
 .rhythm.stacked ol {
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
   grid-auto-rows: auto;
   justify-content: stretch;
   row-gap: 10px;

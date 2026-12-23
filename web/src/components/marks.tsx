@@ -56,7 +56,7 @@ export function SiteMark({ site, open }: { site: string; open?: boolean }) {
 
 // Green when the device had a connection in the last 15 minutes, gray when not.
 // It flashes once each time a refresh brings something new from the device.
-function ActiveDot({ ip }: { ip: string }) {
+export function ActiveDot({ ip }: { ip: string }) {
   const active = useAudit().active.has(ip);
   const label = active ? "Active in the last 15 minutes" : "Inactive for over 15 minutes";
   const updates = useUpdates(ip);

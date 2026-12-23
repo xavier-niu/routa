@@ -16,7 +16,7 @@ import { useMedia, useNames } from "../hooks";
 import { link } from "../route";
 import { DeviceName, RangeAxis } from "./audit";
 import { Segmented } from "./controls";
-import { DeviceMark, deviceHue, groupHue, GroupTag } from "./marks";
+import { ActiveDot, deviceHue, groupHue, GroupTag } from "./marks";
 
 // The ref is a function, so a chart that goes and comes back is watched again.
 function useWidth<T extends HTMLElement>() {
@@ -552,7 +552,7 @@ export function Rhythm() {
   };
   // As large as the card allows beside the names and totals.
   const gap = stacked ? 2 : 4;
-  const taken = (week ? 34 * gap + 14 : (starts.length - 1) * gap) + (stacked ? 0 : 268);
+  const taken = (week ? 34 * gap + 14 : (starts.length - 1) * gap) + (stacked ? 0 : 256);
   const cell = Math.max(6, Math.min(22, Math.floor((10 * (width - taken)) / starts.length) / 10));
   const spot = (i: number) => (week ? { gridColumn: i + 1 + Math.floor(i / 4) } : undefined);
   return (
@@ -570,7 +570,7 @@ export function Rhythm() {
             const sum = all.reduce((n, s) => n + s.all, 0);
             return (
               <li key={d.name}>
-                <DeviceMark ip={d.name} />
+                <ActiveDot ip={d.name} />
                 <a href={link("Devices", { key: d.name })}><DeviceName ip={d.name} /></a>
                 <span className="squares cells" style={line} role="img" aria-label={count(sum, "connection")}>
                   {all.map((s, i) => square(s, spot(i)))}
