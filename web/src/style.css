@@ -1686,6 +1686,13 @@ i.down {
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
 }
+.volume dd small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
 .volume .split {
   display: flex;
   gap: 2px;

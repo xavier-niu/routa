@@ -34,7 +34,7 @@ function curve(from: number, y: number[]) {
       `M${from} ${y[0]}`,
     );
 }
-const tick = (n: number) => speed(n).replace(".0 ", " ");
+const tick = (n: number) => speed(n).replace(/\.0+ |(\.\d*[1-9])0+ /, "$1 ");
 
 export function TrafficChart({
   node,

@@ -1,6 +1,7 @@
+// Two decimals from a gigabyte up, where one would hide 100 MB.
 export function bytes(n: number): string {
-  if (n >= 2 ** 40) return `${(n / 2 ** 40).toFixed(1)} TB`;
-  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1)} GB`;
+  if (n >= 2 ** 40) return `${(n / 2 ** 40).toFixed(2)} TB`;
+  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(2)} GB`;
   if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
   if (n >= 1 << 10)
     return `${(n / (1 << 10)).toFixed(n >= 10 << 10 ? 0 : 1)} KB`;

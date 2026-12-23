@@ -389,6 +389,7 @@ function Pick({
 // A connection as plain text, to paste into a ticket or a chat.
 function describe(f: Flow, device?: string) {
   // Local time with its offset, so it reads the same anywhere.
+  const exact = (n: number) => `${bytes(n)} (${n.toLocaleString()} bytes)`;
   const at = (ms: number) => {
     const offset = -new Date(ms).getTimezoneOffset();
     const local = new Date(ms + offset * 60_000).toISOString();
@@ -403,8 +404,8 @@ function describe(f: Flow, device?: string) {
     App: f.App,
     Rule: f.Rule || "Not reported",
     Route: f.path.join(" → ") || "Unknown",
-    TX: bytes(f.Up),
-    RX: bytes(f.Down),
+    TX: exact(f.Up),
+    RX: exact(f.Down),
     Opened: at(f.Started),
     Closed: f.Ended ? at(f.Ended) : "Still open",
     Lasted: lasted(f),
@@ -471,11 +472,17 @@ function Inspector({
         <dl>
           <div>
             <dt><i className="up">↑</i> TX</dt>
-            <dd>{bytes(f.Up)}</dd>
+            <dd>
+              {bytes(f.Up)}
+              <small>{f.Up.toLocaleString()} bytes</small>
+            </dd>
           </div>
           <div>
             <dt><i className="down">↓</i> RX</dt>
-            <dd>{bytes(f.Down)}</dd>
+            <dd>
+              {bytes(f.Down)}
+              <small>{f.Down.toLocaleString()} bytes</small>
+            </dd>
           </div>
         </dl>
         <span className="split" aria-hidden>
