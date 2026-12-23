@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { ranges, rowLimit, useAudit } from "../data";
 import type { Flow } from "../flows";
@@ -165,6 +165,7 @@ export function SortHead<K extends string>({
   className,
   column,
   edge,
+  grip,
   children,
 }: {
   id: K;
@@ -174,6 +175,7 @@ export function SortHead<K extends string>({
   className?: string;
   column?: string; // with "edge", from useColumns
   edge?: ReactNode;
+  grip?: HTMLAttributes<HTMLElement>;
   children: ReactNode;
 }) {
   const on = sort.by === id;
@@ -182,6 +184,7 @@ export function SortHead<K extends string>({
     <th
       className={className}
       data-column={column}
+      {...grip}
       aria-sort={on ? (sort.down ? "descending" : "ascending") : undefined}
     >
       <button onClick={() => toggle(id, !text)}>

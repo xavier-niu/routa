@@ -1,12 +1,14 @@
-// Columns whose edges can be dragged, in a table that scrolls sideways once
+// Columns that can be moved and resized, in a table that scrolls sideways once
 // they no longer fit.
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   type KeyboardEvent,
   type PointerEvent,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { useStored } from "./hooks";
 import { recall, remember } from "./reading";
 
@@ -14,7 +16,7 @@ type Widths = Partial<Record<string, number>>;
 const least = 64;
 const most = 900;
 
-function read(text: string, ids: string[]): Widths {
+function read(text: string, ids: readonly string[]): Widths {
   try {
     return Object.fromEntries(
       Object.entries(JSON.parse(text) as Widths).filter(
@@ -26,14 +28,138 @@ function read(text: string, ids: string[]): Widths {
   }
 }
 
-// "usual" has the width of every column in order. The first takes the room that
-// is left, until a width is chosen for it; from then on the last one does.
-export function useColumns(
+// The order last chosen. A column it does not know yet goes last, and the first
+// one is what the row is about, so it stays.
+function useOrder<K extends string>(
   box: RefObject<HTMLElement | null>,
   list: string,
-  usual: Record<string, number>,
+  usual: K[],
 ) {
-  const ids = Object.keys(usual);
+  const [text, store] = useStored("routa.order." + list, "");
+  const kept = text.split(",").filter((id): id is K => usual.includes(id as K));
+  const order = [...new Set([usual[0], ...kept, ...usual])];
+  const now = useRef(order);
+  now.current = order;
+  const heading = (id: string) =>
+    box.current?.querySelector<HTMLElement>(`th[data-column="${id}"]`);
+  // The nearest column on a side that is shown and can give up its place.
+  const beside = (id: K, side: 1 | -1) => {
+    for (let i = now.current.indexOf(id) + side; i > 0 && i < now.current.length; i += side)
+      if (heading(now.current[i])?.offsetWidth) return now.current[i];
+  };
+  const swap = (id: K, other: K) => {
+    const next = now.current.filter((c) => c !== id);
+    const after = now.current.indexOf(other) > now.current.indexOf(id);
+    next.splice(next.indexOf(other) + +after, 0, id);
+    // At once: where things are now decides what the next step does.
+    flushSync(() => store(next.join()));
+  };
+
+  // A finger scrolls the table, unless it held a heading first.
+  const held = useRef(false);
+  useEffect(() => {
+    const el = box.current;
+    const still = (e: TouchEvent) => held.current && e.preventDefault();
+    el?.addEventListener("touchmove", still, { passive: false });
+    return () => el?.removeEventListener("touchmove", still);
+  }, [box]);
+  const stop = useRef(() => {});
+  useEffect(() => () => stop.current(), []);
+  const grab = (id: K) => (e: PointerEvent<HTMLElement>) => {
+    if (e.button || !e.isPrimary || (e.target as Element).closest(".edge")) return;
+    stop.current();
+    const from = e.clientX;
+    const inside = from - heading(id)!.getBoundingClientRect().left;
+    let x = from;
+    let frame = 0;
+    const lift = () => {
+      held.current = true;
+      heading(id)!.dataset.moving = "";
+      frame = requestAnimationFrame(step);
+    };
+    const step = () => {
+      const el = box.current;
+      let th = heading(id);
+      if (!el || !th) return stop.current();
+      const view = el.getBoundingClientRect();
+      if (x > view.right - 40) el.scrollLeft += 8;
+      else if (x < view.left + 40) el.scrollLeft -= 8;
+      const left = x - inside;
+      const right = left + th.offsetWidth;
+      const middle = (other: K) => {
+        const b = heading(other)!.getBoundingClientRect();
+        return b.left + b.width / 2;
+      };
+      const [before, after] = [beside(id, -1), beside(id, 1)];
+      if (after && right > middle(after)) swap(id, after);
+      else if (before && left < middle(before)) swap(id, before);
+      th = heading(id)!;
+      th.style.transform = "";
+      th.style.transform = `translateX(${left - th.getBoundingClientRect().left}px)`;
+      frame = requestAnimationFrame(step);
+    };
+    const hold = e.pointerType === "mouse" ? 0 : window.setTimeout(lift, 300);
+    const move = (e: globalThis.PointerEvent) => {
+      x = e.clientX;
+      if (held.current || Math.abs(x - from) < 5) return;
+      if (hold) stop.current();
+      else lift();
+    };
+    const drop = () => {
+      // The click that ends a drag is not one on the heading.
+      if (held.current) {
+        const ignore = (e: MouseEvent) => (e.preventDefault(), e.stopPropagation());
+        window.addEventListener("click", ignore, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener("click", ignore, true));
+      }
+      stop.current();
+    };
+    stop.current = () => {
+      clearTimeout(hold);
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", drop);
+      window.removeEventListener("pointercancel", drop);
+      held.current = false;
+      const th = heading(id);
+      if (th) {
+        th.style.transform = "";
+        delete th.dataset.moving;
+      }
+      stop.current = () => {};
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", drop);
+    window.addEventListener("pointercancel", drop);
+  };
+  const press = (id: K) => (e: KeyboardEvent<HTMLElement>) => {
+    const side = ({ ArrowLeft: -1, ArrowRight: 1 } as const)[e.key as "ArrowLeft"];
+    if (!side || !e.shiftKey || (e.target as Element).closest(".edge")) return;
+    e.preventDefault();
+    const other = beside(id, side);
+    if (!other) return;
+    swap(id, other);
+    heading(id)?.querySelector("button")?.focus();
+  };
+  const grip = (id: K) =>
+    id === usual[0]
+      ? undefined
+      : {
+          onPointerDown: grab(id),
+          onKeyDown: press(id),
+          title: "Drag to move, or press Shift and an arrow key",
+        };
+  return [order, grip] as const;
+}
+
+// "usual" has the width of every column in order. The first takes the room that
+// is left, until a width is chosen for it; from then on the last one does.
+export function useColumns<K extends string>(
+  box: RefObject<HTMLElement | null>,
+  list: string,
+  usual: Record<K, number>,
+) {
+  const [ids, grip] = useOrder(box, list, Object.keys(usual) as K[]);
   const [first, last] = [ids[0], ids[ids.length - 1]];
   const [text, store] = useStored("routa.columns." + list, "");
   const chosen = read(text, ids);
@@ -47,7 +173,7 @@ export function useColumns(
     if (!el || !table) return;
     let sum = 0;
     for (const th of table.querySelectorAll<HTMLElement>("thead th")) {
-      const id = th.dataset.column!;
+      const id = th.dataset.column as K;
       const width = widths[id] ?? usual[id];
       if (getComputedStyle(th).display !== "none") sum += width;
       th.style.width = id === (widths[first] ? last : first) ? "" : width + "px";
@@ -111,7 +237,7 @@ export function useColumns(
   }, [box, list]);
 
   // The widths as they are on the page, so nothing jumps when a drag starts.
-  const start = (id: string): Widths => {
+  const start = (id: K): Widths => {
     const now = (of: string) =>
       Math.round(
         box.current!.querySelector<HTMLElement>(`th[data-column="${of}"]`)!.getBoundingClientRect().width,
@@ -119,7 +245,7 @@ export function useColumns(
     return { ...chosen, [first]: chosen[first] ?? now(first), [id]: now(id) };
   };
   const clamp = (width: number) => Math.round(Math.max(least, Math.min(most, width)));
-  const drag = (id: string) => (e: PointerEvent<HTMLElement>) => {
+  const drag = (id: K) => (e: PointerEvent<HTMLElement>) => {
     if (e.button) return;
     e.preventDefault();
     const handle = e.currentTarget;
@@ -144,7 +270,7 @@ export function useColumns(
     handle.addEventListener("pointermove", move);
     handle.addEventListener("lostpointercapture", end, { once: true });
   };
-  const press = (id: string) => (e: KeyboardEvent) => {
+  const press = (id: K) => (e: KeyboardEvent) => {
     if (e.key === "Home") return e.preventDefault(), store("");
     const by = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
     if (!by) return;
@@ -152,9 +278,10 @@ export function useColumns(
     const from = start(id);
     store(JSON.stringify({ ...from, [id]: clamp(from[id]! + by) }));
   };
-  // For a heading: which column it is, and the edge to drag.
-  return (id: string, name: string) => ({
+  // The columns in order and, for a heading, which one it is and its handles.
+  const heading = (id: K, name: string) => ({
     column: id,
+    grip: grip(id),
     edge: id !== last && (
       <span
         className="edge"
@@ -164,7 +291,7 @@ export function useColumns(
         aria-valuenow={chosen[id] ?? usual[id]}
         aria-valuemin={least}
         aria-valuemax={most}
-        title="Drag to resize. Double-click to reset all columns."
+        title="Drag to resize. Double-click to reset all widths."
         tabIndex={0}
         onPointerDown={drag(id)}
         onDoubleClick={() => store("")}
@@ -172,4 +299,5 @@ export function useColumns(
       />
     ),
   });
+  return [ids, heading] as const;
 }

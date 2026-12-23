@@ -181,9 +181,9 @@ Connections opens on the ones still open; switch to Closed or All for the
 rest. It lists the device, site, rule, route, bytes and duration of every
 connection, with a heading and a histogram for each hour. The list holds still while you
 read it, and new connections wait behind a button. **Pause** holds it still, to search and
-filter what was there at that moment; Routa goes on recording. Drag the edge of a
-heading to resize its column, or double-click it to reset them all; this browser
-remembers the widths. A table wider than the page scrolls sideways. Sort by any column, or filter by date,
+filter what was there at that moment; Routa goes on recording. Drag a heading
+to move its column, or its edge to resize it; double-click an edge to reset all
+widths. This browser remembers both. A table wider than the page scrolls sideways. Sort by any column, or filter by date,
 device, rule, policy group, outbound, port, protocol and size. Select
 a row to follow it from device to site. Search covers all recorded history and
 returns up to 5,000 matches, open ones first. Filters are part of the address, so you can

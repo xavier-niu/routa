@@ -1634,6 +1634,21 @@ i.down {
 .table-wrap[data-wide] > * {
   --bar: 0px;
 }
+/* A heading on its way to another place. */
+.grid-table th[data-column] {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.grid-table th[data-moving] {
+  z-index: 4;
+  border-radius: 8px;
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--rule-2), var(--float);
+  color: var(--ink);
+}
+.grid-table th[data-moving] button {
+  cursor: grabbing;
+}
 .edge {
   position: absolute;
   inset: 0 0 0 auto;

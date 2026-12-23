@@ -63,7 +63,17 @@ const columns = {
 };
 type Column = keyof typeof columns;
 type Capture = { at: number; rows: Connection[] };
-// In the order of the table. The site gets what is left.
+// In the usual order of the table. The site gets what is left.
+const headings: Record<Column, { name: string; text?: boolean; className?: string }> = {
+  site: { name: "Site", text: true },
+  device: { name: "Device", text: true },
+  rule: { name: "Rule", text: true, className: "opt-1" },
+  route: { name: "Route", text: true, className: "opt-1" },
+  up: { name: "TX", className: "num" },
+  down: { name: "RX", className: "num" },
+  time: { name: "Lasted", className: "num opt-2" },
+  started: { name: "Opened", className: "num" },
+};
 const widths: Record<Column, number> = {
   site: 250,
   device: 142,
@@ -171,7 +181,7 @@ export function Connections({
   // wait behind a button instead of pushing the list down.
   const table = useRef<HTMLDivElement>(null);
   const reading = useReading(table);
-  const size = useColumns(table, "connections", widths);
+  const [order, handles] = useColumns(table, "connections", widths);
   const list = [state, filters, text, sort.by, sort.down].join();
   const [, redraw] = useState(0);
   const kept = useRef<{ list: string; rows: Flow[] }>(undefined);
@@ -238,6 +248,72 @@ export function Connections({
         first: i,
       });
   });
+  // An hour or a day: its name, and what its connections add up to.
+  const summary = (id: Column, d: (typeof sections)[number], at: ReturnType<typeof stretch>) => {
+    switch (id) {
+      case "site":
+        return (
+          <th key={id} scope="rowgroup" className="site">
+            <div>
+              <span>
+                {at.name} <span className="sub">{at.day}</span>
+              </span>
+              <Lane flows={d.rows} span={at} slices={hourly ? 60 : 48} />
+            </div>
+          </th>
+        );
+      case "device":
+        return <td key={id} className="who">{count(d.rows.length, "connection")}</td>;
+      case "up":
+        return <td key={id} className="num up">{bytes(total(d.rows, "Up"))}</td>;
+      case "down":
+        return <td key={id} className="num down">{bytes(total(d.rows, "Down"))}</td>;
+      case "started":
+        return <td key={id} className="when" />;
+      default:
+        return <td key={id} className={id === "time" ? "opt-2" : "opt-1"} />;
+    }
+  };
+  const cell = (id: Column, f: Flow) => {
+    switch (id) {
+      case "site":
+        return (
+          <td key={id} className="site">
+            <div>
+              <SiteMark site={f.site} open={!f.Ended} />
+              <button
+                className="cover"
+                aria-expanded={f.ID === open}
+                onClick={() => inspect(f.ID === open ? "" : f.ID)}
+              >
+                {f.site || "Unknown"}
+              </button>
+              <span className="addr sub">
+                {f.port && ":" + f.port} {f.Network.toUpperCase()}
+              </span>
+            </div>
+          </td>
+        );
+      case "device":
+        return <td key={id} className="who"><DeviceName ip={f.device} /></td>;
+      case "rule":
+        return <td key={id} className="opt-1"><RuleName rule={f.Rule} /></td>;
+      case "route":
+        return <td key={id} className="opt-1"><Route path={f.path} /></td>;
+      case "up":
+        return <td key={id} className={num(id) + (f.Up ? " up" : " up none")}>{bytes(f.Up)}</td>;
+      case "down":
+        return <td key={id} className={num(id) + (f.Down ? " down" : " down none")}>{bytes(f.Down)}</td>;
+      case "time":
+        return <td key={id} className={num(id) + " opt-2"}>{lasted(f, now)}</td>;
+      case "started":
+        return (
+          <td key={id} className={num(id) + " when"}>
+            {byTime ? time(f.Started) : clock(f.Started)}
+          </td>
+        );
+    }
+  };
   return (
     <div className={picked ? "with-inspector" : undefined}>
       <div className="min-w-0">
@@ -365,69 +441,24 @@ export function Connections({
           <table className="grid-table connections">
             <thead>
               <tr>
-                <SortHead id="site" text {...size("site", "Site")} {...head}>Site</SortHead>
-                <SortHead id="device" text {...size("device", "Device")} {...head}>Device</SortHead>
-                <SortHead id="rule" text className="opt-1" {...size("rule", "Rule")} {...head}>Rule</SortHead>
-                <SortHead id="route" text className="opt-1" {...size("route", "Route")} {...head}>Route</SortHead>
-                <SortHead id="up" className="num" {...size("up", "TX")} {...head}>TX</SortHead>
-                <SortHead id="down" className="num" {...size("down", "RX")} {...head}>RX</SortHead>
-                <SortHead id="time" className="num opt-2" {...size("time", "Lasted")} {...head}>Lasted</SortHead>
-                <SortHead id="started" className="num" {...size("started", "Opened")} {...head}>Opened</SortHead>
+                {order.map((id) => {
+                  const { name, ...rest } = headings[id];
+                  return (
+                    <SortHead key={id} id={id} {...rest} {...handles(id, name)} {...head}>
+                      {name}
+                    </SortHead>
+                  );
+                })}
               </tr>
             </thead>
             {sections.filter((d) => d.first < limit).map((d) => (
               <tbody key={d.at?.from ?? "all"}>
                 {d.at && (
-                  <tr className="time-row">
-                    <th scope="rowgroup" className="site">
-                      <div>
-                        <span>
-                          {d.at.name} <span className="sub">{d.at.day}</span>
-                        </span>
-                        <Lane
-                          flows={d.rows}
-                          span={d.at}
-                          slices={hourly ? 60 : 48}
-                        />
-                      </div>
-                    </th>
-                    <td className="who">{count(d.rows.length, "connection")}</td>
-                    <td className="opt-1" />
-                    <td className="opt-1" />
-                    <td className="num up">{bytes(total(d.rows, "Up"))}</td>
-                    <td className="num down">{bytes(total(d.rows, "Down"))}</td>
-                    <td className="opt-2" />
-                    <td className="when" />
-                  </tr>
+                  <tr className="time-row">{order.map((id) => summary(id, d, d.at!))}</tr>
                 )}
                 {d.rows.slice(0, limit - d.first).map((f) => (
                   <tr key={f.ID} className={f.ID === open ? "picked" : undefined}>
-                    <td className="site">
-                      <div>
-                        <SiteMark site={f.site} open={!f.Ended} />
-                        <button
-                          className="cover"
-                          aria-expanded={f.ID === open}
-                          onClick={() => inspect(f.ID === open ? "" : f.ID)}
-                        >
-                          {f.site || "Unknown"}
-                        </button>
-                        <span className="addr sub">
-                          {f.port && ":" + f.port} {f.Network.toUpperCase()}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="who">
-                      <DeviceName ip={f.device} />
-                    </td>
-                    <td className="opt-1"><RuleName rule={f.Rule} /></td>
-                    <td className="opt-1"><Route path={f.path} /></td>
-                    <td className={num("up") + (f.Up ? " up" : " up none")}>{bytes(f.Up)}</td>
-                    <td className={num("down") + (f.Down ? " down" : " down none")}>{bytes(f.Down)}</td>
-                    <td className={num("time") + " opt-2"}>{lasted(f, now)}</td>
-                    <td className={num("started") + " when"}>
-                      {byTime ? time(f.Started) : clock(f.Started)}
-                    </td>
+                    {order.map((id) => cell(id, f))}
                   </tr>
                 ))}
               </tbody>
