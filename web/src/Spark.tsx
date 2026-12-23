@@ -5,17 +5,24 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { ArrowDown, ArrowUp } from "lucide-react";
 import { usePoll, type Chart, type NodeInfo } from "./api";
 import { bytes, speed } from "./format";
+import { useMedia } from "./hooks";
 
 const series = [
-  { by: "up", name: "TX", rate: "uplink", total: "Up", icon: ArrowUp },
-  { by: "down", name: "RX", rate: "downlink", total: "Down", icon: ArrowDown },
+  { by: "up", name: "TX", rate: "uplink", total: "Up" },
+  { by: "down", name: "RX", rate: "downlink", total: "Down" },
 ] as const;
 // RX rises from the zero line and TX hangs below it, both on one scale. The
 // line goes where the bars get tallest: this far down, in percent.
 const zeros = [75, 60, 50, 40];
+// Seconds per bar for each range, on a wide screen and on a phone.
+const steps: Record<string, [number, number]> = {
+  "60": [1, 1],
+  "3600": [30, 60],
+  "86400": [600, 1800],
+  "604800": [3600, 7200],
+};
 
 // The axis tops out on a round number of the unit people read.
 function ceiling(peak: number) {
@@ -50,9 +57,15 @@ function hours(chart: Chart) {
   const found: { left: number; text: string }[] = [];
   for (; at.getTime() < from + span; next()) {
     const left = (100 * (at.getTime() - from)) / span;
-    if (left > 3 && left < 92) found.push({ left, text: text(at) });
+    if (left > 6 && left < 92) found.push({ left, text: text(at) });
   }
   return found;
+}
+
+// The amount leads and its unit follows.
+function Total({ text }: { text: string }) {
+  const [amount, unit] = text.split(/\s/);
+  return <strong>{amount}{unit && <small> {unit}</small>}</strong>;
 }
 
 export function TrafficChart({
@@ -62,8 +75,9 @@ export function TrafficChart({
   node: NodeInfo;
   seconds: string;
 }) {
+  const phone = useMedia("(max-width: 639px)");
   const { data: fresh, error } = usePoll<Chart>(
-    node.ID + "/history?seconds=" + seconds,
+    `${node.ID}/history?seconds=${seconds}&step=${steps[seconds]?.[phone ? 1 : 0] ?? 0}`,
     seconds === "60" ? 1000 : Number(seconds) < 86400 ? 5000 : 30000,
   );
   // The last range stays, dimmed, until the next one is there.
@@ -101,7 +115,7 @@ export function TrafficChart({
     const [a, b] = [i, i + 1].map(
       (n) => new Date(((data?.Start ?? 0) + (data?.Width ?? 1) * n) * 1000),
     );
-    return range === "60"
+    return (data?.Width ?? 0) < 60
       ? clock(a) + ":" + two(a.getSeconds())
       : (range === "3600" ? "" : day(a) + ", ") + clock(a) + "–" + clock(b);
   };
@@ -136,31 +150,14 @@ export function TrafficChart({
             title={only === s.by ? "Show TX and RX" : `Show only ${s.name}`}
             onClick={() => focus(only === s.by ? undefined : s.by)}
           >
-            <i className="way"><s.icon size={18} strokeWidth={2.4} aria-hidden /></i>
             <span className="rate">
               <span className="name">{s.name}</span>
-              <span className="sub">
-                {live && (
-                  <>
-                    <span className="now">now</span>
-                    <span>{speed(node.Status?.[s.rate] ?? 0)}</span>
-                  </>
-                )}
-              </span>
+              <span className="sub">{live && speed(node.Status?.[s.rate] ?? 0)}</span>
             </span>
-            <strong>{data ? bytes(data[s.total]) : "—"}</strong>
+            <Total text={data ? bytes(data[s.total]) : "—"} />
           </button>
         ))}
       </figcaption>
-      <div className="balance" aria-hidden>
-        {series.map((s) => (
-          <i
-            key={s.by}
-            className={`series ${s.by}${only && only !== s.by ? " out" : ""}`}
-            style={{ flexGrow: data?.[s.total] ?? 0, minWidth: data?.[s.total] ? 6 : 0 }}
-          />
-        ))}
-      </div>
       <div
         className="plot-area"
         tabIndex={data ? 0 : undefined}
@@ -178,23 +175,25 @@ export function TrafficChart({
         onBlur={() => point(null)}
       >
         {lines.map(([top, value]) => (
-          <span key={top} className={value ? "grid-line" : "grid-line zero"} style={{ top: top + "%" }}>
-            <span>{tick(value)}</span>
+          <span key={top} className="grid-line" style={{ top: top + "%" }}>
+            <span>{value ? tick(value) : "0"}</span>
           </span>
         ))}
         {sampled && (
-          <div key={of} className={at ? "cols reading" : "cols"} style={{ "--zero": zero + "%" } as CSSProperties}>
+          <div
+            className={at ? "cols reading" : "cols"}
+            style={{ "--zero": zero + "%", "--between": phone || points.length > 100 ? "1px" : "3px" } as CSSProperties}
+          >
             {points.map((p, i) => (
-              <span key={i} className={i === cursor ? "col at-cursor" : "col"}>
-                {p.samples
-                  ? shown.map(({ by }) => (
-                      <i
-                        key={by}
-                        className={`bar series ${by}${by === "up" && !only ? " hangs" : ""}`}
-                        style={{ height: (zero * p[by]) / max + "%", minHeight: p[by] ? 2 : 0 }}
-                      />
-                    ))
-                  : <i className="gap" />}
+              <span key={i} className={`col${p.samples ? "" : " gap"}${i === cursor ? " at-cursor" : ""}`}>
+                {p.samples > 0 &&
+                  shown.map(({ by }) => (
+                    <i
+                      key={by}
+                      className={`bar series ${by}${by === "up" && !only ? " hangs" : ""}`}
+                      style={{ height: (zero * p[by]) / max + "%", minHeight: p[by] ? 1 : 0 }}
+                    />
+                  ))}
               </span>
             ))}
           </div>
