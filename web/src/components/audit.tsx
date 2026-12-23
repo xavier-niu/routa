@@ -193,5 +193,5 @@ export function SortHead<K extends string>({
   );
 }
 
-export const lasted = (f: Flow) =>
-  duration((f.Ended || Date.now()) - f.Started);
+export const lasted = (f: Flow, now = Date.now()) =>
+  duration((f.Ended || now) - f.Started);

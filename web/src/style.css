@@ -528,6 +528,16 @@ main {
 .page-head .sub {
   margin-top: 5px;
 }
+.page-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+/* As wide as "Resume", so that it stays under the pointer. */
+.pause {
+  min-width: 108px;
+}
 .section-head {
   display: flex;
   align-items: baseline;
@@ -3019,6 +3029,10 @@ button.tile:disabled {
 
 @media (max-width: 380px) {
   .workspace {
+    padding-inline: 10px;
+  }
+  .filters {
+    margin-inline: -10px;
     padding-inline: 10px;
   }
   .panel {

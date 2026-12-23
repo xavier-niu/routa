@@ -1,5 +1,6 @@
 // What the connection list can be narrowed to. Each filter is a parameter in
 // the address, and the server applies it to everything it has kept.
+import type { Connection } from "./api";
 import type { Place } from "./route";
 
 const day = 86400;
@@ -62,4 +63,20 @@ export function request(params: Place["params"]) {
   for (const [name, value] of Object.entries(period(params.get("date") ?? "")))
     if (value) query.set(name, String(value));
   return String(query);
+}
+
+// The server's part of the search, for a list that was captured: the text, the
+// date and the size. "now" is when that was.
+export function matches(c: Connection, params: Place["params"], text: string, now: number) {
+  const { since, from, to } = period(params.get("date") ?? "");
+  const start = since ? now - since * 1000 : from;
+  if ((start && c.Started < start) || (to && c.Started >= to)) return false;
+  if (c.Up + c.Down < (Number(params.get("size")) || 0)) return false;
+  return (
+    !text ||
+    [c.Domain, c.Destination, c.Source, c.Outbound, c.Rule, c.App, ...(c.Chain ?? [])]
+      .join(" ")
+      .toLowerCase()
+      .includes(text.toLowerCase())
+  );
 }

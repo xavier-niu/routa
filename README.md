@@ -180,7 +180,8 @@ follow you to every browser, and are not shared with other accounts.
 Connections opens on the ones still open; switch to Closed or All for the
 rest. It lists the device, site, rule, route, bytes and duration of every
 connection, with a heading and a histogram for each hour. The list holds still while you
-read it, and new connections wait behind a button. Drag the edge of a
+read it, and new connections wait behind a button. **Pause** holds it still, to search and
+filter what was there at that moment; Routa goes on recording. Drag the edge of a
 heading to resize its column, or double-click it to reset them all; this browser
 remembers the widths. A table wider than the page scrolls sideways. Sort by any column, or filter by date,
 device, rule, policy group, outbound, port, protocol and size. Select

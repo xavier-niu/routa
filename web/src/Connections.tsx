@@ -7,6 +7,8 @@ import {
   ChevronRight,
   Copy,
   ListFilter,
+  Pause,
+  Play,
   Server,
   Split,
   X,
@@ -22,7 +24,7 @@ import { Button } from "./components/ui/button";
 import { ErrorText } from "./components/ErrorText";
 import { Input } from "./components/ui/input";
 import { rowLimit, useAudit } from "./data";
-import { periodName, periods, request, sizeName, sizes } from "./filters";
+import { matches, periodName, periods, request, sizeName, sizes } from "./filters";
 import { splitAddress, toFlow, total, valueOf, type Flow } from "./flows";
 import { bytes, clock, count, stretch, time } from "./format";
 import { useDebounced, useNames } from "./hooks";
@@ -60,6 +62,7 @@ const columns = {
   time: (f: Flow) => (f.Ended || Date.now()) - f.Started,
 };
 type Column = keyof typeof columns;
+type Capture = { at: number; rows: Connection[] };
 // In the order of the table. The site gets what is left.
 const widths: Record<Column, number> = {
   site: 250,
@@ -100,12 +103,45 @@ export function Connections({
 
   const text = useDebounced(query.trim(), 250);
   const asked = request(place.params);
-  const { data, error } = usePoll<Connection[]>(
+  // Paused, the page keeps what it has, so that connections that come and go can
+  // be found in it. Only the page: the server goes on recording.
+  const [paused, setPaused] = useState<Capture>();
+  const { data: fresh, error } = usePoll<Connection[]>(
     `${node.ID}/connections?state=${state}&limit=${rowLimit}&q=${encodeURIComponent(text)}${asked && "&" + asked}`,
     state === "active" ? 2000 : 8000,
-    node.Connections === "off",
+    node.Connections === "off" || !!paused,
   );
-  const all = (data ?? []).map(toFlow);
+  const data = paused?.rows ?? fresh;
+  const now = paused?.at;
+  const all = (data ?? [])
+    .filter(
+      (c) =>
+        !paused ||
+        ((state === "all" || (state === "active") === !c.Ended) &&
+          matches(c, place.params, text, paused.at)),
+    )
+    .map(toFlow);
+  const pause = async () => {
+    // As shown, with those that closed while someone was reading.
+    const seen = new Set(shown.map((f) => f.ID));
+    const rows = [...shown, ...(fresh ?? []).filter((c) => !seen.has(c.ID))];
+    const taken: Capture = { at: Date.now(), rows };
+    setPaused(taken);
+    if (!recorded || (state === "all" && !asked && !text)) return;
+    // The rest too, for when the filters change.
+    try {
+      const r = await fetch(`/api/${node.ID}/connections?state=all&limit=${rowLimit}`);
+      if (!r.ok) return;
+      const have = new Set(taken.rows.map((c) => c.ID));
+      const rest = ((await r.json()) as Connection[]).filter(
+        (c) => !have.has(c.ID) && c.Started <= taken.at,
+      );
+      // Unless it was resumed meanwhile.
+      setPaused((c) => (c === taken ? { ...taken, rows: [...taken.rows, ...rest] } : c));
+    } catch {
+      // What was on the page is still there.
+    }
+  };
   const rows = all.filter((f) =>
     exact.every((by) => !place.params.has(by) || facetOf(f, by) === place.params.get(by)),
   );
@@ -141,11 +177,11 @@ export function Connections({
   const kept = useRef<{ list: string; rows: Flow[] }>(undefined);
   let shown = rows;
   let waiting = 0;
-  if ((reading || open) && kept.current?.list === list && kept.current.rows.length) {
-    const now = new Map(rows.map((f) => [f.ID, f]));
+  if (!paused && (reading || open) && kept.current?.list === list && kept.current.rows.length) {
+    const current = new Map(rows.map((f) => [f.ID, f]));
     shown = kept.current.rows.map(
       (f) =>
-        now.get(f.ID) ??
+        current.get(f.ID) ??
         // It left the "Open" list because it closed.
         (data && state === "active" && !f.Ended ? { ...f, Ended: Date.now() } : f),
     );
@@ -212,21 +248,37 @@ export function Connections({
               {data
                 ? `${count(rows.length, "connection")} · TX ${bytes(total(rows, "Up"))} · RX ${bytes(total(rows, "Down"))}`
                 : "Loading…"}
-              {recorded ? ` · Kept for ${count(node.RetentionDays, "day")}` : " · Open only"}
+              {paused
+                ? ` · Paused at ${time(paused.at)}`
+                : recorded
+                  ? ` · Kept for ${count(node.RetentionDays, "day")}`
+                  : " · Open only"}
             </p>
           </div>
-          {recorded && (
-            <Segmented
-              label="State"
-              value={state}
-              options={[
-                { value: "active", label: "Open" },
-                { value: "closed", label: "Closed" },
-                { value: "all", label: "All" },
-              ]}
-              onChange={setState}
-            />
-          )}
+          <div className="page-tools">
+            <Button
+              variant={paused ? "default" : "outline"}
+              className="pause"
+              title={paused ? "Show new connections again" : "Hold the list still. Routa keeps recording."}
+              disabled={!data}
+              onClick={() => (paused ? setPaused(undefined) : pause())}
+            >
+              {paused ? <Play /> : <Pause />}
+              {paused ? "Resume" : "Pause"}
+            </Button>
+            {recorded && (
+              <Segmented
+                label="State"
+                value={state}
+                options={[
+                  { value: "active", label: "Open" },
+                  { value: "closed", label: "Closed" },
+                  { value: "all", label: "All" },
+                ]}
+                onChange={setState}
+              />
+            )}
+          </div>
         </header>
         <div className="toolbar">
           <SearchBox
@@ -285,7 +337,13 @@ export function Connections({
             }}
           />
         )}
-        {data && data.length >= rowLimit && (
+        {paused && data!.length >= rowLimit && (
+          <p className="notice">
+            Filters look through the {data!.length.toLocaleString()} connections captured at{" "}
+            {time(paused.at)}. Resume to reach older ones.
+          </p>
+        )}
+        {!paused && data && data.length >= rowLimit && (
           <p className="notice">
             Showing {rowLimit.toLocaleString()} matches
             {state === "all" ? ": open ones first, then the newest closed" : ", newest first"}.
@@ -366,7 +424,7 @@ export function Connections({
                     <td className="opt-1"><Route path={f.path} /></td>
                     <td className={num("up") + (f.Up ? " up" : " up none")}>{bytes(f.Up)}</td>
                     <td className={num("down") + (f.Down ? " down" : " down none")}>{bytes(f.Down)}</td>
-                    <td className={num("time") + " opt-2"}>{lasted(f)}</td>
+                    <td className={num("time") + " opt-2"}>{lasted(f, now)}</td>
                     <td className={num("started") + " when"}>
                       {byTime ? time(f.Started) : clock(f.Started)}
                     </td>
@@ -404,6 +462,7 @@ export function Connections({
           key={picked.ID}
           flow={picked}
           node={node}
+          now={now}
           close={() => inspect("")}
           any={() => recorded && setState("all")}
         />
@@ -492,7 +551,7 @@ function DateRange({ choose, cancel }: { choose: (v: string) => void; cancel: ()
 
 // Reads top to bottom the way the request travelled.
 // A connection as plain text, to paste into a ticket or a chat.
-function describe(f: Flow, device?: string) {
+function describe(f: Flow, device?: string, now?: number) {
   // Local time with its offset, so it reads the same anywhere.
   const exact = (n: number) => `${bytes(n)} (${n.toLocaleString()} bytes)`;
   const at = (ms: number) => {
@@ -512,8 +571,8 @@ function describe(f: Flow, device?: string) {
     TX: exact(f.Up),
     RX: exact(f.Down),
     Opened: at(f.Started),
-    Closed: f.Ended ? at(f.Ended) : "Still open",
-    Lasted: lasted(f),
+    Closed: f.Ended ? at(f.Ended) : now ? `Open at ${at(now)}` : "Still open",
+    Lasted: lasted(f, now),
     ID: f.ID,
   };
   return Object.entries(rows)
@@ -525,11 +584,13 @@ function describe(f: Flow, device?: string) {
 function Inspector({
   flow: f,
   node,
+  now,
   close,
   any,
 }: {
   flow: Flow;
   node: NodeInfo;
+  now?: number; // when the list was paused
   close: () => void;
   any: () => void; // include closed connections in the list
 }) {
@@ -562,7 +623,7 @@ function Inspector({
           variant="ghost"
           size={state === "failed" ? "default" : "icon"}
           title="Copy these details as text"
-          onClick={() => copy(describe(f, names[f.device]))}
+          onClick={() => copy(describe(f, names[f.device], now))}
         >
           {state === "copied" ? <Check className="text-good" /> : <Copy />}
           <span aria-live="polite" className={state === "failed" ? undefined : "sr-only"}>
@@ -645,10 +706,10 @@ function Inspector({
           <small>Opened</small>
           {date(f.Started)}
         </p>
-        <span className="for">{lasted(f)}</span>
+        <span className="for">{lasted(f, now)}</span>
         <p>
-          <small>{f.Ended ? "Closed" : "Now"}</small>
-          {f.Ended ? date(f.Ended) : "Still open"}
+          <small>{f.Ended ? "Closed" : now ? "Paused" : "Now"}</small>
+          {f.Ended ? date(f.Ended) : now ? "Was open" : "Still open"}
         </p>
       </div>
       <div className="inspector-actions">
