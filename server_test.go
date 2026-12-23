@@ -27,7 +27,7 @@ func database(t *testing.T, path string) *store {
 }
 func list(t *testing.T, s *store, id string) []connection {
 	t.Helper()
-	rows, err := s.connections(context.Background(), id, "", "", 0, 50)
+	rows, err := s.connections(context.Background(), id, filter{}, "", 0, 50)
 	check(t, err)
 	return rows
 }
@@ -245,7 +245,7 @@ func TestOpenConnectionsComeFirst(t *testing.T) {
 		{5, 9, ""},
 		{math.MaxInt, 9, ""},
 	} {
-		rows, err := s.openFirst(t.Context(), "us", "", x.offset, x.limit)
+		rows, err := s.openFirst(t.Context(), "us", filter{}, x.offset, x.limit)
 		check(t, err)
 		ids := []string{}
 		for _, c := range rows {
@@ -310,4 +310,41 @@ func TestDevicesOutliveTheirConnections(t *testing.T) {
 	want(now, sighting{"100.64.0.1", ago(time.Hour)}, b, c)
 	check(t, s.expire(now.Add(40*day)))
 	want(now)
+}
+
+func TestConnectionFilters(t *testing.T) {
+	s := database(t, filepath.Join(t.TempDir(), "history.db"))
+	now := time.Now()
+	add := func(id, source, destination, domain, network, outbound, rule string, chain []string, age time.Duration, bytes int64) *pb.ConnectionEvent {
+		return &pb.ConnectionEvent{Connection: &pb.Connection{Id: id, Source: source, Destination: destination, Domain: domain, Network: network, Outbound: outbound, Rule: rule, ChainList: chain, CreatedAt: now.Add(-age).UnixMilli(), UplinkTotal: bytes, DownlinkTotal: bytes}}
+	}
+	check(t, s.events("home", &pb.ConnectionEvents{Events: []*pb.ConnectionEvent{
+		add("a", "10.0.0.1:1", "1.1.1.1:443", "Example.org", "tcp", "us", "geosite=x", []string{"us", "A & B"}, time.Minute, 100),
+		add("b", "10.0.0.2:1", "[fd7a::1]:443", "", "udp", "direct", "", nil, 2*time.Hour, 5000),
+		add("c", "10.0.0.1:2", "1.1.1.1:8443", "", "tcp", "us", "geosite=y", []string{"us", "C"}, 5*time.Hour, 600),
+	}}, now))
+	none, x := "", "geosite=x"
+	ago := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+	for name, c := range map[string]struct {
+		filter filter
+		want   string
+	}{
+		"nothing": {filter{}, "abc"}, "text": {filter{Text: "EXAMPLE"}, "a"}, "device": {filter{Device: "10.0.0.1"}, "ac"},
+		"site": {filter{Site: "example.org"}, "a"}, "group": {filter{Group: "A & B"}, "a"}, "plain outbound as group": {filter{Group: "direct"}, "b"},
+		"rule": {filter{Rule: &x}, "a"}, "no rule": {filter{Rule: &none}, "b"}, "outbound": {filter{Outbound: "us"}, "ac"},
+		"network": {filter{Network: "udp"}, "b"}, "port": {filter{Port: 443}, "ab"}, "size": {filter{Least: 1200}, "bc"},
+		"from": {filter{From: ago(3 * time.Hour)}, "ab"}, "to": {filter{To: ago(time.Hour)}, "bc"},
+		"between": {filter{From: ago(3 * time.Hour), To: ago(time.Hour)}, "b"}, "together": {filter{Device: "10.0.0.1", Port: 8443, Text: "geosite"}, "c"},
+		"injection": {filter{Outbound: "' OR 1=1 --"}, ""},
+	} {
+		got := ""
+		rows, err := s.openFirst(t.Context(), "home", c.filter, 0, 50)
+		check(t, err)
+		for _, r := range rows {
+			got += r.ID
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", name, got, c.want)
+		}
+	}
 }

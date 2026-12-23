@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -298,7 +299,44 @@ type connection struct {
 	Started, Ended, Up, Down                                      int64
 }
 
-func (s *store) connections(ctx context.Context, node, q, state string, offset, limit int) ([]connection, error) {
+// filter narrows a list of connections. Text is looked for everywhere; the
+// device, site and group only have to appear in the right column, and callers
+// that need an exact match compare the result.
+type filter struct {
+	Text, Device, Site, Group, Outbound, Network string
+	Rule                                         *string // empty when no rule matched
+	Port                                         int
+	From, To                                     int64 // when it opened, in milliseconds
+	Least                                        int64 // bytes in both directions
+}
+
+func (f filter) where() (string, []any) {
+	query, args := "", []any{}
+	add := func(on bool, sql string, arg any) {
+		if on {
+			query += " AND " + sql
+			args = append(args, arg)
+		}
+	}
+	add(f.From > 0, "started>=?", f.From)
+	add(f.To > 0, "started<?", f.To)
+	add(f.Rule != nil, "rule=?", f.Rule)
+	add(f.Outbound != "", "outbound=?", f.Outbound)
+	add(f.Network != "", "network=?", f.Network)
+	add(f.Port > 0, "destination LIKE ?", "%:"+strconv.Itoa(f.Port))
+	add(f.Least > 0, "up+down>=?", f.Least)
+	add(f.Device != "", "instr(source,?)>0", f.Device)
+	add(f.Site != "", "instr(lower(domain||' '||destination),lower(?))>0", f.Site)
+	if f.Group != "" {
+		group, _ := json.Marshal(f.Group) // escaped as in the stored chain
+		query += " AND (instr(chain,?)>0 OR outbound=?)"
+		args = append(args, string(group), f.Group)
+	}
+	add(f.Text != "", "instr(lower(domain||' '||destination||' '||source||' '||outbound||' '||rule||' '||app||' '||chain),lower(?))>0", f.Text)
+	return query, args
+}
+
+func (s *store) connections(ctx context.Context, node string, f filter, state string, offset, limit int) ([]connection, error) {
 	query := `SELECT id,source,destination,domain,network,outbound,rule,app,chain,started,ended,up,down FROM connections WHERE node=?`
 	args := []any{node}
 	switch state {
@@ -309,10 +347,9 @@ func (s *store) connections(ctx context.Context, node, q, state string, offset, 
 		// would sort the whole history to return one page.
 		query += " AND +ended>0"
 	}
-	if q != "" {
-		query += ` AND instr(lower(domain||' '||destination||' '||source||' '||outbound||' '||rule||' '||app||' '||chain),lower(?))>0`
-		args = append(args, q)
-	}
+	where, values := f.where()
+	query += where
+	args = append(args, values...)
 	rows, err := s.QueryContext(ctx, query+" ORDER BY started DESC,id LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if err != nil {
 		return nil, err
@@ -338,8 +375,8 @@ func (s *store) connections(ctx context.Context, node, q, state string, offset, 
 // openFirst lists every open connection before the closed ones, each newest
 // first. Ordered by start alone, a transfer that has been open for hours would
 // be the first to fall outside the limit. Two queries let each use its index.
-func (s *store) openFirst(ctx context.Context, node, q string, offset, limit int) ([]connection, error) {
-	open, err := s.connections(ctx, node, q, "active", 0, -1)
+func (s *store) openFirst(ctx context.Context, node string, f filter, offset, limit int) ([]connection, error) {
+	open, err := s.connections(ctx, node, f, "active", 0, -1)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +385,7 @@ func (s *store) openFirst(ctx context.Context, node, q string, offset, limit int
 	if len(page) >= limit {
 		return page[:limit], nil
 	}
-	closed, err := s.connections(ctx, node, q, "closed", offset-skip, limit-len(page))
+	closed, err := s.connections(ctx, node, f, "closed", offset-skip, limit-len(page))
 	if err != nil {
 		return nil, err
 	}

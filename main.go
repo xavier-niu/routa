@@ -208,13 +208,29 @@ func (s *server) handler() http.Handler {
 			limit = 51
 		}
 		off, limit = max(off, 0), min(limit, 5000)
+		number := func(name string) int64 {
+			n, _ := strconv.ParseInt(q.Get(name), 10, 64)
+			return n
+		}
+		f := filter{
+			Text: q.Get("q"), Device: q.Get("device"), Site: q.Get("site"), Group: q.Get("group"),
+			Outbound: q.Get("route"), Network: q.Get("network"), Port: int(number("port")),
+			From: number("from"), To: number("to"), Least: number("size"),
+		}
+		if q.Has("rule") {
+			rule := q.Get("rule")
+			f.Rule = &rule
+		}
+		if since := number("since"); since > 0 {
+			f.From = time.Now().UnixMilli() - since*1000
+		}
 		var data []connection
 		var err error
 		switch state := q.Get("state"); state {
 		case "active", "closed":
-			data, err = n.connectionsDB.connections(r.Context(), n.cfg.ID, q.Get("q"), state, off, limit)
+			data, err = n.connectionsDB.connections(r.Context(), n.cfg.ID, f, state, off, limit)
 		default:
-			data, err = n.connectionsDB.openFirst(r.Context(), n.cfg.ID, q.Get("q"), off, limit)
+			data, err = n.connectionsDB.openFirst(r.Context(), n.cfg.ID, f, off, limit)
 		}
 		send(w, data, err)
 	})
@@ -234,9 +250,9 @@ func (s *server) handler() http.Handler {
 		var rows []connection
 		var err error
 		if n.cfg.Connections == "record" && r.URL.Query().Get("state") == "recent" {
-			rows, err = n.connectionsDB.openFirst(r.Context(), n.cfg.ID, "", 0, 5000)
+			rows, err = n.connectionsDB.openFirst(r.Context(), n.cfg.ID, filter{}, 0, 5000)
 		} else {
-			rows, err = n.connectionsDB.connections(r.Context(), n.cfg.ID, "", "active", 0, 5000)
+			rows, err = n.connectionsDB.connections(r.Context(), n.cfg.ID, filter{}, "active", 0, 5000)
 		}
 		send(w, summarizeActivity(rows, r.URL.Query().Get("by")), err)
 	})
