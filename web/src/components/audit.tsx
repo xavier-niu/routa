@@ -3,8 +3,7 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 import { ranges, rowLimit, useAudit } from "../data";
 import type { Flow } from "../flows";
 import { clock, count, duration } from "../format";
-import { useNames } from "../hooks";
-import { usePlaced } from "../reading";
+import { useNames, useStored } from "../hooks";
 import { link } from "../route";
 import { Empty, Segmented } from "./controls";
 
@@ -141,12 +140,21 @@ export function RoutePath({ path }: { path: string[] }) {
 }
 
 export type Sort<K extends string> = { by: K; down: boolean };
-export function useSort<K extends string>(by: K, place = "") {
-  const [sort, set] = usePlaced<Sort<K>>("sort" + place, { by, down: true });
-  const toggle = (next: K, down = true) =>
-    set((s) =>
-      s.by === next ? { by: next, down: !s.down } : { by: next, down },
-    );
+// Each list keeps the order last chosen for it, in this browser.
+export function useSort<K extends string>(
+  columns: Record<K, unknown>,
+  by: NoInfer<K>,
+  list: string,
+) {
+  const [kept, keep] = useStored("routa.sort." + list, "");
+  const [id, way] = kept.split(" ");
+  const sort: Sort<K> = Object.keys(columns).includes(id)
+    ? { by: id as K, down: way !== "up" }
+    : { by, down: true };
+  const toggle = (next: K, down = true) => {
+    if (sort.by === next) down = !sort.down;
+    keep(next + (down ? " down" : " up"));
+  };
   return [sort, toggle] as const;
 }
 export function SortHead<K extends string>({

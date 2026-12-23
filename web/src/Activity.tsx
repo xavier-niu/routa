@@ -191,7 +191,7 @@ function Breakdown({
   peers?: boolean;
   first?: number;
 }) {
-  const [sort, toggle] = useSort<keyof typeof columns>("up", by);
+  const [sort, toggle] = useSort(columns, "up", by);
   const [limits, more] = usePlaced<Record<string, number>>("limits" + by, {});
   const value = columns[sort.by];
   // Totals keep changing. While someone reads the list its order does not, and

@@ -64,7 +64,7 @@ export function Connections({
   );
   const [query, search] = usePlaced("query", "");
   const [limit, more] = usePlaced("limit", 100);
-  const [sort, toggle] = useSort<Column>("started");
+  const [sort, toggle] = useSort(columns, "started", "connections");
   const [open, inspect] = useState("");
   const names = useNames();
   const chosen = facets
