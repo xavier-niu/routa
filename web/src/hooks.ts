@@ -1,4 +1,5 @@
 import { useState, useEffect, useSyncExternalStore } from "react";
+import { request } from "./api";
 // useStored is state remembered on this device (localStorage).
 export function useStored(
   key: string,
@@ -33,31 +34,48 @@ export function useDebounced<T>(value: T, ms = 150): T {
   return v;
 }
 
-// A small JSON value kept in this browser and shared by every component that
-// reads it.
-function saved<T>(key: string, fallback: T) {
-  let value = fallback;
-  try {
-    value = JSON.parse(localStorage.getItem(key) ?? "") ?? fallback;
-  } catch {
-    // nothing saved yet
-  }
-  const listeners = new Set<() => void>();
-  const subscribe = (fn: () => void) => {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  };
-  const set = (next: T) => {
-    value = next;
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      // kept for this visit only
-    }
-    listeners.forEach((fn) => fn());
-  };
-  return () => [useSyncExternalStore(subscribe, () => value), set] as const;
+// How this account shows its tailnet addresses. The server keeps it, and every
+// component that shows a device reads it here.
+export type Device = { name: string; icon: string };
+type Names = Record<string, string>;
+let devices: Record<string, Device> = {};
+let names: Names = {};
+const listeners = new Set<() => void>();
+const subscribe = (fn: () => void) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
+function show(next: typeof devices) {
+  devices = next;
+  names = {};
+  for (const [ip, d] of Object.entries(next)) if (d.name) names[ip] = d.name;
+  listeners.forEach((fn) => fn());
+}
+export const useNames = () => useSyncExternalStore(subscribe, () => names);
+export const useDeviceIcon = (ip: string) =>
+  useSyncExternalStore(subscribe, () => devices[ip]?.icon || "desktop");
+
+export async function saveDevice(ip: string, device: Device) {
+  await request("devices", "PUT", { [ip]: device });
+  show({ ...devices, [ip]: device });
 }
 
-// Names people give to tailnet addresses.
-export const useNames = saved<Record<string, string>>("routa.names", {});
+// Takes what came with the session. Earlier versions kept names in the
+// browser: those move to the account, which wins where both have one.
+export function loadDevices(known: typeof devices) {
+  const key = "routa.names";
+  let old: Names = {};
+  try {
+    old = JSON.parse(localStorage.getItem(key) ?? "{}") ?? {};
+  } catch {
+    // nothing to move
+  }
+  const missing: typeof devices = {};
+  for (const [ip, name] of Object.entries(old))
+    if (!known[ip]?.name) missing[ip] = { name, icon: known[ip]?.icon ?? "" };
+  show({ ...known, ...missing });
+  if (Object.keys(old).length)
+    (Object.keys(missing).length ? request("devices", "PUT", missing) : Promise.resolve())
+      .then(() => localStorage.removeItem(key))
+      .catch(() => {}); // tried again on the next visit
+}

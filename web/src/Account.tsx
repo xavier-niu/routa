@@ -29,6 +29,7 @@ import {
 } from "./api";
 import { Segmented } from "./components/controls";
 import { useCopy } from "./clipboard";
+import { loadDevices } from "./hooks";
 import { Models } from "./Models";
 import { bytes, count } from "./format";
 import { getTheme, setTheme } from "./theme";
@@ -47,6 +48,7 @@ export function Auth({
   const refresh = () =>
     request<Session>("session")
       .then((s) => {
+        if (s.user.ID) loadDevices(s.devices);
         set(s);
         if (s.setup) change("register");
       })

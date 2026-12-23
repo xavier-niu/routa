@@ -108,7 +108,12 @@ export type User = {
   Email: string;
   Role: "admin" | "viewer" | "pending" | "disabled";
 };
-export type Session = { user: User; demo: boolean; setup: boolean };
+export type Session = {
+  user: User;
+  demo: boolean;
+  setup: boolean;
+  devices: Record<string, { name: string; icon: string }>;
+};
 export async function request<T>(
   path: string,
   method = "GET",

@@ -114,7 +114,7 @@ export function NoConnections() {
 
 // Devices are known by address until someone names them.
 export function DeviceName({ ip, both }: { ip: string; both?: boolean }) {
-  const [names] = useNames();
+  const names = useNames();
   const name = names[ip];
   if (!name) return <span className="addr">{ip || "Unknown"}</span>;
   return (

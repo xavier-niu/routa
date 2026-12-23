@@ -66,7 +66,7 @@ export function Connections({
   const [limit, more] = usePlaced("limit", 100);
   const [sort, toggle] = useSort<Column>("started");
   const [open, inspect] = useState("");
-  const [names] = useNames();
+  const names = useNames();
   const chosen = facets
     .filter((f) => place.params.has(f))
     .map((f) => [f, place.params.get(f)!] as const);
@@ -442,7 +442,7 @@ function Inspector({
     // Focus moves once per opened connection, not on every refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const [names] = useNames();
+  const names = useNames();
   const { state, copy } = useCopy();
   const only = (by: Facet, v: string) => link("Connections", { params: { [by]: v } });
   return (

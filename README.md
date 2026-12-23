@@ -173,8 +173,9 @@ device, rule or outbound to follow its traffic all the way; select it to open
 the connections behind it. The charts cover 5,000 connections: every open one,
 however long ago it started, then the newest closed ones. Set
 Connections to Record for the instance, because live-only instances only know
-what is open now. Device names are saved in your browser and are not shared
-with other accounts.
+what is open now. Open a device to give it a name and an icon: a
+desktop, laptop, tablet or phone. Both are saved with your account, so they
+follow you to every browser, and are not shared with other accounts.
 
 Connections opens on the ones still open; switch to Closed or All for the
 rest. It lists the device, site, route, bytes and duration of every

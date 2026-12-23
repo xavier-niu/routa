@@ -1,7 +1,8 @@
 // Small marks that make a row easy to find again.
-import { Globe, Laptop, Network } from "lucide-react";
+import { Globe, Laptop, Monitor, Network, Smartphone, Tablet, type LucideProps } from "lucide-react";
 import { useRef } from "react";
 import { useAudit, useUpdates } from "../data";
+import { useDeviceIcon } from "../hooks";
 
 const hues = 6;
 // Devices and policy groups are few, so each gets a color of its own until all
@@ -32,6 +33,7 @@ const groupColor = palette("routa.group-hues");
 // "direct" is not a group: it means no proxy, so it stays gray.
 export const groupHue = (name: string) =>
   !name || /^direct$/i.test(name) ? "" : groupColor(name);
+// For the charts, where a device is told apart by its color.
 export const deviceHue = palette("routa.device-hues");
 
 const isAddress = (site: string) => !site || /^[\d.]+$|:/.test(site);
@@ -69,13 +71,27 @@ function ActiveDot({ ip }: { ip: string }) {
     />
   );
 }
+// On its side: upright, it looks like a phone at this size.
+const TabletIcon = (props: LucideProps) => <Tablet {...props} className="-rotate-90" />;
+// What a device can be shown as, each on a color of its own. It is a desktop
+// until someone says otherwise.
+export const deviceIcons = [
+  { value: "desktop", label: "Desktop", icon: Monitor, hue: "hue-0" },
+  { value: "laptop", label: "Laptop", icon: Laptop, hue: "hue-2" },
+  { value: "tablet", label: "Tablet", icon: TabletIcon, hue: "hue-1" },
+  { value: "phone", label: "Phone", icon: Smartphone, hue: "hue-4" },
+];
 // A device, with its dot on the corner.
-export const DeviceMark = ({ ip }: { ip: string }) => (
-  <span className={"mark " + deviceHue(ip)}>
-    <Laptop size={14} aria-hidden />
-    <ActiveDot ip={ip} />
-  </span>
-);
+export function DeviceMark({ ip }: { ip: string }) {
+  const kind = useDeviceIcon(ip);
+  const { icon: Icon, hue } = deviceIcons.find((d) => d.value === kind) ?? deviceIcons[0];
+  return (
+    <span className={"mark " + hue}>
+      <Icon size={14} aria-hidden />
+      <ActiveDot ip={ip} />
+    </span>
+  );
+}
 
 export const GroupTag = ({ name }: { name: string }) => (
   <span className={"tag " + groupHue(name)} title={name}>

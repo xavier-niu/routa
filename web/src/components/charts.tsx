@@ -158,7 +158,7 @@ const metrics = [
 
 export function Paths() {
   const { flows } = useAudit();
-  const [names] = useNames();
+  const names = useNames();
   const [metric, measure] = useState<"traffic" | "count">("traffic");
   const [hot, light] = useState<string>();
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -604,7 +604,7 @@ export function Rhythm() {
 // The list below at one glance: connections over time, stacked by device.
 export function DeviceBars({ flows }: { flows: Flow[] }) {
   const { from, to } = useAudit();
-  const [names] = useNames();
+  const names = useNames();
   const [ref, width] = useWidth<HTMLDivElement>();
   const { on, note } = useNote();
   const slices = width < 560 ? 30 : 72;

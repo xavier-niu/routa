@@ -3,14 +3,15 @@ import { ArrowLeft, ArrowRight, ListFilter, Pencil } from "lucide-react";
 import { Coverage, DeviceName, Lane, NoConnections, RangeAxis, RangePicker, SortHead, useSort } from "./components/audit";
 import { Empty, SearchBox, Segmented } from "./components/controls";
 import { DeviceBars, SiteMap } from "./components/charts";
-import { DeviceMark, GroupTag, SiteMark } from "./components/marks";
+import { DeviceMark, deviceIcons, GroupTag, SiteMark } from "./components/marks";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip";
 import { useAudit } from "./data";
 import { groupBy, total, valueOf, type Dimension, type Flow, type Summary } from "./flows";
 import { bytes, clock, count } from "./format";
-import { useNames } from "./hooks";
+import { ErrorText } from "./components/ErrorText";
+import { saveDevice, useDeviceIcon, useNames } from "./hooks";
 import { recall, remember, usePlaced, useReading } from "./reading";
 import { link, type Place } from "./route";
 
@@ -72,7 +73,7 @@ function List({ kind, place }: { kind: Kind; place: Place }) {
     kind === "Sites" && (view === "group" || view === "rule") ? view : undefined;
   const { flows } = useAudit();
   const [query, search] = usePlaced("query", "");
-  const [names] = useNames();
+  const names = useNames();
   const q = query.trim().toLowerCase();
   const matches = flows.filter((f) =>
     [
@@ -382,18 +383,37 @@ function Profile({ kind, name }: { kind: Kind; name: string }) {
 }
 
 function DeviceTitle({ ip }: { ip: string }) {
-  const [names, save] = useNames();
-  const [editing, edit] = useState(false);
-  const submit = (e: FormEvent<HTMLFormElement>) => {
+  const names = useNames();
+  const icon = useDeviceIcon(ip);
+  const [picked, pick] = useState(icon);
+  const [editing, change] = useState(false);
+  const [error, fail] = useState("");
+  const [busy, wait] = useState(false);
+  const edit = (on: boolean) => {
+    fail("");
+    pick(icon);
+    change(on);
+  };
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const name = String(new FormData(e.currentTarget).get("name")).trim();
-    const { [ip]: _, ...rest } = names;
-    save(name ? { ...rest, [ip]: name } : rest);
-    edit(false);
+    wait(true);
+    try {
+      const name = String(new FormData(e.currentTarget).get("name")).trim();
+      await saveDevice(ip, { name, icon: picked });
+      edit(false);
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      wait(false);
+    }
   };
   if (editing)
     return (
-      <form className="rename" onSubmit={submit}>
+      <form
+        className="rename"
+        onSubmit={submit}
+        onKeyDown={(e) => e.key === "Escape" && edit(false)}
+      >
         <Input
           className="w-64"
           name="name"
@@ -402,10 +422,13 @@ function DeviceTitle({ ip }: { ip: string }) {
           defaultValue={names[ip]}
           maxLength={60}
           autoFocus
-          onKeyDown={(e) => e.key === "Escape" && edit(false)}
         />
-        <Button>Save name</Button>
-        <small className="sub">Saved in this browser only</small>
+        <Segmented label="Icon" value={picked} options={deviceIcons} onChange={pick} />
+        <Button disabled={busy}>Save</Button>
+        <Button type="button" variant="outline" onClick={() => edit(false)}>
+          Cancel
+        </Button>
+        <ErrorText error={error} />
       </form>
     );
   return (
@@ -415,7 +438,7 @@ function DeviceTitle({ ip }: { ip: string }) {
       {names[ip] && <span className="addr sub">{ip}</span>}
       <Button variant="outline" onClick={() => edit(true)}>
         <Pencil className="size-3.5" aria-hidden />
-        {names[ip] ? "Rename" : "Name this device"}
+        Edit device
       </Button>
     </div>
   );

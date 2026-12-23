@@ -98,6 +98,43 @@ func TestAccounts(t *testing.T) {
 	a.call("POST", "/api/logout", "{}", 200)
 	a.call("GET", "/api/instances", "", 401)
 }
+func TestDevices(t *testing.T) {
+	_, a := app(t, true, "password-for-tests")
+	v := &browser{t: t, h: a.h}
+	expect := func(b *browser, want string) {
+		t.Helper()
+		var s struct{ Devices map[string]device }
+		check(t, json.Unmarshal([]byte(b.call("GET", "/api/session", "", 200)), &s))
+		out, err := json.Marshal(s.Devices)
+		check(t, err)
+		if string(out) != want {
+			t.Fatalf("got %s, want %s", out, want)
+		}
+	}
+	a.call("PUT", "/api/devices", `{"100.64.0.1":{"name":"NAS"}}`, 401)
+	expect(a, "{}")
+	a.call("POST", "/api/login", adminLogin, 200)
+	login := `{"Email":"test@example.org","Password":"my-test-password"}`
+	v.call("POST", "/api/register", login, 200)
+	a.call("POST", "/api/users", `{"ID":2,"Role":"viewer"}`, 200)
+	v.call("POST", "/api/login", login, 200)
+	a.call("PUT", "/api/devices", `{"100.64.0.1":{"name":" NAS "},"fd7a::1":{"icon":"phone"}}`, 200)
+	a.call("PUT", "/api/devices", `{"100.64.0.1":{"name":"客厅 NAS","icon":"desktop"}}`, 200)
+	expect(a, `{"100.64.0.1":{"name":"客厅 NAS","icon":""},"fd7a::1":{"name":"","icon":"phone"}}`)
+	expect(v, "{}")
+	v.call("PUT", "/api/devices", `{"100.64.0.1":{"name":"Mine","icon":"laptop"},"fd7a::1":{"name":""}}`, 200)
+	a.call("PUT", "/api/devices", `{"fd7a::1":{"name":" ","icon":"desktop"}}`, 200)
+	expect(a, `{"100.64.0.1":{"name":"客厅 NAS","icon":""}}`)
+	expect(v, `{"100.64.0.1":{"name":"Mine","icon":"laptop"}}`)
+	// One that is refused leaves the others as they were.
+	a.call("PUT", "/api/devices", `{"100.64.0.1":{"name":"Changed"},"100.64.0.2":{"name":"`+strings.Repeat("x", 61)+`"}}`, 400)
+	a.call("PUT", "/api/devices", `{"100.64.0.1":{"name":"Changed","icon":"toaster"}}`, 400)
+	a.call("PUT", "/api/devices", `{"":{"name":"x"}}`, 400)
+	a.call("PUT", "/api/devices", `[]`, 400)
+	expect(a, `{"100.64.0.1":{"name":"客厅 NAS","icon":""}}`)
+	a.call("POST", "/api/logout", "{}", 200)
+	expect(a, "{}")
+}
 func TestRegistry(t *testing.T) {
 	s, b := app(t, false, "")
 	b.call("POST", "/api/register", adminLogin, 403)

@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type user struct {
@@ -42,6 +43,7 @@ func (s *server) accounts(email, password string) error {
  CREATE TABLE IF NOT EXISTS chats(owner INTEGER,node TEXT,messages BLOB,PRIMARY KEY(owner,node));
  CREATE TABLE IF NOT EXISTS managed(id TEXT PRIMARY KEY,config BLOB,secret BLOB);
  CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY,value TEXT);
+ CREATE TABLE IF NOT EXISTS devices(owner INTEGER,address TEXT,name TEXT NOT NULL,icon TEXT NOT NULL,PRIMARY KEY(owner,address)) WITHOUT ROWID;
  DELETE FROM sessions WHERE expires<=unixepoch();`)
 	if err != nil {
 		return err
@@ -84,14 +86,86 @@ func (s *server) session(r *http.Request) (user, string) {
 	}
 	return u, cookie.Value
 }
+
+// device is how an account shows an address. Icon is empty for a desktop.
+type device struct {
+	Name string `json:"name"`
+	Icon string `json:"icon"`
+}
+
+func (s *server) devices(owner int64) (map[string]device, error) {
+	rows, err := s.db.Query("SELECT address,name,icon FROM devices WHERE owner=?", owner)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	devices := map[string]device{}
+	for rows.Next() {
+		var address string
+		var d device
+		if err = rows.Scan(&address, &d.Name, &d.Icon); err != nil {
+			return nil, err
+		}
+		devices[address] = d
+	}
+	return devices, rows.Err()
+}
+
+// saveDevices changes only the devices it is given. One without a name or an
+// icon goes back to being shown by its address.
+func (s *server) saveDevices(w http.ResponseWriter, r *http.Request) {
+	var devices map[string]device
+	if !input(w, r, &devices) {
+		return
+	}
+	for address, d := range devices {
+		d.Name = strings.TrimSpace(d.Name)
+		if address == "" || len(address) > 64 || utf8.RuneCountInString(d.Name) > 60 {
+			http.Error(w, "Use a name of up to 60 characters", 400)
+			return
+		}
+		switch d.Icon {
+		case "desktop":
+			d.Icon = ""
+		case "", "laptop", "tablet", "phone":
+		default:
+			http.Error(w, "Unknown device icon", 400)
+			return
+		}
+		devices[address] = d
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		send(w, nil, err)
+		return
+	}
+	defer tx.Rollback()
+	owner := account(r).ID
+	for address, d := range devices {
+		if d == (device{}) {
+			_, err = tx.Exec("DELETE FROM devices WHERE owner=? AND address=?", owner, address)
+		} else {
+			_, err = tx.Exec("INSERT INTO devices VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET name=excluded.name,icon=excluded.icon", owner, address, d.Name, d.Icon)
+		}
+		if err != nil {
+			send(w, nil, err)
+			return
+		}
+	}
+	send(w, true, tx.Commit())
+}
+
 func (s *server) authRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		u, _ := s.session(r)
 		s.authMu.Lock()
 		setup := s.setup != ""
 		s.authMu.Unlock()
-		send(w, map[string]any{"user": u, "setup": setup, "demo": s.demo}, nil)
+		// With the session, so no page is drawn before the names are known.
+		devices, err := s.devices(u.ID)
+		send(w, map[string]any{"user": u, "setup": setup, "demo": s.demo, "devices": devices}, err)
 	})
+	mux.HandleFunc("PUT /api/devices", s.saveDevices)
 	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
 		_, raw := s.session(r)
 		_, err := s.db.Exec("DELETE FROM sessions WHERE hash=?", digest(raw))

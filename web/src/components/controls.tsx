@@ -1,6 +1,6 @@
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useState, type ComponentType, type ReactNode } from "react";
 import { cn } from "cn";
-import { LoaderCircle, Search, X } from "lucide-react";
+import { LoaderCircle, Search, X, type LucideProps } from "lucide-react";
 import { AdminAccess, control, type NodeInfo } from "../api";
 import { qualityOf, type Quality } from "../region";
 import { ask } from "./confirm";
@@ -14,7 +14,7 @@ export function Segmented<T extends string>({
   label,
 }: {
   value: T;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; icon?: ComponentType<LucideProps> }[];
   onChange: (v: T) => void;
   label: string;
 }) {
@@ -33,7 +33,7 @@ export function Segmented<T extends string>({
           transform: `translateX(${at * 100}%)`,
         }}
       />
-      {options.map((o) => (
+      {options.map(({ icon: Icon, ...o }) => (
         <button
           key={o.value}
           type="button"
@@ -48,7 +48,15 @@ export function Segmented<T extends string>({
               : "text-ink-2 hover:text-ink",
           )}
         >
-          {o.label}
+          {Icon ? (
+            // A narrow screen has room for the icons only.
+            <span className="flex items-center justify-center gap-1.5">
+              <Icon size={15} aria-hidden />
+              <span className="max-sm:sr-only">{o.label}</span>
+            </span>
+          ) : (
+            o.label
+          )}
         </button>
       ))}
     </div>
