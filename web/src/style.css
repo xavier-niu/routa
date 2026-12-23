@@ -1933,7 +1933,7 @@ button.tile:disabled {
     padding: 22px;
   }
   .auth-page {
-    @apply flex h-full overflow-auto p-5;
+    @apply flex min-h-dvh p-5;
   }
   .auth-card {
     @apply m-auto w-full max-w-[390px] p-7;
