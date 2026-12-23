@@ -688,13 +688,15 @@ main {
   stroke-linejoin: round;
   stroke-linecap: round;
 }
-/* Flat, and light enough to see the other one and the lines behind it. */
+/* Fades toward the bottom, and is light enough to see what is behind it. */
+.plot-area stop {
+  stop-color: var(--series);
+}
 .area {
-  fill: var(--series);
-  opacity: 0.24;
+  opacity: 0.34;
 }
 .up .area {
-  opacity: 0.4;
+  opacity: 0.5;
 }
 .grid-line {
   position: absolute;

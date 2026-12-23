@@ -206,9 +206,13 @@ export function TrafficChart({
           <svg viewBox={`0 0 ${points.length} 100`} preserveAspectRatio="none" aria-hidden>
             {[...shown].reverse().map(({ by }) => (
               <g key={by} className={"series " + by}>
+                <linearGradient id={"fade-" + by} x2="0" y2="1">
+                  <stop />
+                  <stop offset="1" stopOpacity=".1" />
+                </linearGradient>
                 {runs(by).map((r) => (
                   <g key={r.from}>
-                    <path className="area" d={`${r.d}V100H${r.from}Z`} />
+                    <path className="area" fill={`url(#fade-${by})`} d={`${r.d}V100H${r.from}Z`} />
                     <path className="trace" d={r.d} vectorEffect="non-scaling-stroke" />
                   </g>
                 ))}
