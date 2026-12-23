@@ -17,6 +17,10 @@ import (
 // MaxSteps bounds the model calls in one turn.
 const MaxSteps = 8
 
+// The last call is for the answer: what was found so far is worth more than a
+// notice that the turn ended.
+const lastStep = "\n\nThis is your last step in this turn. Do not call any more tools. Answer now from what you have found, and say what is still missing."
+
 // Event is something to show while a turn runs.
 type Event struct {
 	Type   string               `json:"type"` // "text", "tool_call", "tool_result" or "notice"
@@ -56,8 +60,8 @@ func Run(ctx context.Context, client provider.Client, session *mcp.ClientSession
 		return history, fmt.Errorf("list the tools: %w", err)
 	}
 	for step := 0; ; step++ {
-		if step == MaxSteps {
-			return history, emit(Event{Type: "notice", Text: fmt.Sprintf("Stopped after %d steps. Say \"continue\" to let it go on.", MaxSteps)})
+		if step == MaxSteps-1 {
+			system += lastStep
 		}
 		msg, stop, err := client.Step(ctx, system, history, tools, func(t string) error {
 			return emit(Event{Type: "text", Text: t})
@@ -73,6 +77,9 @@ func Run(ctx context.Context, client provider.Client, session *mcp.ClientSession
 			return Complete(history), emit(Event{Type: "notice", Text: "The model declined to continue with this request."})
 		case provider.StopEnd:
 			return Complete(history), nil
+		}
+		if step == MaxSteps-1 {
+			return Complete(history), emit(Event{Type: "notice", Text: fmt.Sprintf("Stopped after %d steps. Say \"continue\" to let it go on.", MaxSteps)})
 		}
 		results := make([]provider.ToolResult, 0, len(msg.ToolCalls))
 		for _, tc := range msg.ToolCalls {
