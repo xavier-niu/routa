@@ -1,8 +1,72 @@
+import { Maximize2 } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
 import { Coverage, NoConnections, RangePicker } from "./components/audit";
 import { GroupShare, Paths, Rhythm } from "./components/charts";
+import { Button } from "./components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { useAudit } from "./data";
 import { bytes, count } from "./format";
-import { TrafficChart } from "./Spark";
+import { ConnectionsChart, TrafficChart } from "./Spark";
+
+// A card that opens larger wherever it is clicked. Holding it or dragging along
+// it reads the chart instead.
+function Larger({
+  title,
+  ranges,
+  children,
+}: {
+  title: string;
+  ranges: boolean;
+  children: (big: boolean) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const press = useRef({ x: 0, y: 0, at: 0 });
+  return (
+    <>
+      <section
+        className="panel larger"
+        onPointerDown={(e) => (press.current = { x: e.clientX, y: e.clientY, at: e.timeStamp })}
+        onClick={(e) => {
+          const { x, y, at } = press.current;
+          const held = e.timeStamp - at > 500 || Math.hypot(e.clientX - x, e.clientY - y) > 8;
+          // From the keyboard there was no press.
+          if (e.detail === 0 || !held) setOpen(true);
+        }}
+      >
+        <header className="section-head">
+          <h2>{title}</h2>
+          <Button ref={button} variant="ghost" size="icon" aria-label={`Show ${title} larger`} title="Show larger">
+            <Maximize2 />
+          </Button>
+        </header>
+        {children(false)}
+      </section>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent
+          className="larger-view"
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => {
+            // Not the first range, which would look chosen.
+            e.preventDefault();
+            (e.currentTarget as HTMLElement).focus();
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            button.current?.focus();
+          }}
+        >
+          <header className="section-head">
+            <DialogTitle>{title}</DialogTitle>
+            {ranges && <RangePicker />}
+            <DialogClose />
+          </header>
+          {children(true)}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
 
 export function Overview() {
   const { node, flows, range } = useAudit();
@@ -25,12 +89,16 @@ export function Overview() {
         </div>
         <RangePicker />
       </header>
-      <section className="panel">
-        <header className="section-head">
-          <h2>Traffic</h2>
-        </header>
-        <TrafficChart node={node} seconds={seconds} />
-      </section>
+      <div className="twins">
+        <Larger title="Traffic" ranges={seconds !== "60"}>
+          {(big) => <TrafficChart node={node} seconds={seconds} big={big} />}
+        </Larger>
+        {node.Connections === "record" && (
+          <Larger title="Connections" ranges>
+            {(big) => <ConnectionsChart node={node} seconds={range} big={big} />}
+          </Larger>
+        )}
+      </div>
       {/* Below the first card: it may appear late, and must not push that down. */}
       <Coverage />
       {off && <NoConnections />}

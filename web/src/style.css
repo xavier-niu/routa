@@ -460,6 +460,48 @@ main {
 .panel + .table-wrap {
   margin-top: 16px !important;
 }
+/* Two charts in one line, or one over all of it. */
+.twins {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.workspace .twins > .panel {
+  margin: 0 !important;
+}
+.twins + *,
+.twins + .panel {
+  margin-top: 16px !important;
+}
+.larger {
+  cursor: pointer;
+}
+.larger .section-head {
+  margin-bottom: 0;
+}
+.larger .section-head button {
+  margin: -6px -8px -6px auto;
+  color: var(--ink-2);
+}
+.larger-view {
+  max-width: 1280px;
+  padding: 22px 24px 24px;
+}
+.larger-view .section-head {
+  gap: 12px;
+  margin-bottom: 0;
+}
+.larger-view .section-head h2 {
+  margin-right: auto;
+}
+.larger-view .section-head > :not(h2) {
+  align-self: center;
+  margin-left: 0;
+}
+.larger-view .section-head > :last-child {
+  margin-right: -8px;
+}
 .pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(280px, 24vw, 320px);
@@ -599,19 +641,26 @@ main {
 .series.down {
   --series: var(--download);
 }
+.series.opened {
+  --series: var(--blue);
+}
 /* Held and dragged like a control, so no part of the card is text to select. */
-.panel:has(> .plot) {
+.panel:has(> .plot),
+.plot {
   user-select: none;
   -webkit-touch-callout: none;
 }
-/* Two keys: each shows its own bars alone while it is pressed. */
+.plot {
+  container-type: inline-size;
+}
+/* In the larger view each is a key that shows its own line alone. */
 .plot figcaption {
   display: flex;
   gap: 20px;
   margin: 6px -10px 22px;
 }
-.plot figcaption button {
-  min-width: 176px;
+.plot .key {
+  min-width: 164px;
   padding: 6px 10px 7px;
   border-radius: 10px;
   text-align: left;
@@ -653,6 +702,7 @@ main {
   margin-top: 3px;
   font-size: 30px;
   font-weight: 600;
+  height: 36px;
   line-height: 36px;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
@@ -662,6 +712,7 @@ main {
   color: var(--ink-2);
   font-size: 16px;
   font-weight: 500;
+  line-height: 1;
   letter-spacing: -0.01em;
 }
 .plot.busy :is(svg, strong) {
@@ -673,6 +724,9 @@ main {
   margin-right: 66px;
   cursor: crosshair;
   touch-action: pan-y;
+}
+.plot.big .plot-area {
+  height: clamp(190px, 58dvh, 560px);
 }
 .plot-area svg {
   position: absolute;
@@ -794,6 +848,13 @@ main {
   position: absolute;
   transform: translateX(-50%);
   white-space: nowrap;
+}
+/* Every other time, and none that would touch "Now". */
+@container (max-width: 440px) {
+  .mark-at:nth-child(even),
+  .mark-at.late {
+    display: none;
+  }
 }
 
 /* Traffic by direction */
@@ -2869,18 +2930,20 @@ button.tile:disabled {
     gap: 0;
     margin-bottom: 16px;
   }
-  .plot figcaption button {
+  .plot .key {
     flex: 1;
     min-width: 0;
   }
+  .twins {
+    grid-auto-flow: row;
+  }
+  .larger-view {
+    padding: 16px;
+  }
   .plot strong {
+    height: 31px;
     font-size: 25px;
     line-height: 31px;
-  }
-  /* Every other time, and none that would touch "Now". */
-  .mark-at:nth-child(even),
-  .mark-at.late {
-    display: none;
   }
   .plot-area,
   .plot-axis {

@@ -1,34 +1,34 @@
 import {
+  useId,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { usePoll, type Chart, type NodeInfo } from "./api";
+import { usePoll, type Chart, type NodeInfo, type Openings } from "./api";
 import { bytes, speed } from "./format";
 import { useMedia } from "./hooks";
 
-const series = [
-  { by: "up", name: "TX", rate: "uplink", total: "Up" },
-  { by: "down", name: "RX", rate: "downlink", total: "Down" },
-] as const;
-// Seconds per point for each range, on a wide screen and on a phone.
+// Seconds per point for each range, in the page and in the larger view.
 const steps: Record<string, [number, number]> = {
   "60": [1, 1],
-  "3600": [30, 60],
-  "86400": [600, 1800],
-  "604800": [3600, 7200],
+  "3600": [60, 15],
+  "86400": [1200, 300],
+  "604800": [7200, 1800],
 };
+const every = (seconds: string) =>
+  seconds === "60" ? 1000 : Number(seconds) < 86400 ? 5000 : 30000;
 
 // The axis tops out on a round number of the unit people read.
-function ceiling(peak: number) {
+function ceiling(peak: number, base: number) {
   let unit = 1;
-  while (peak / unit >= 1000) unit *= 1024;
-  const step = [1, 2, 3, 4, 6, 8, 10, 14, 20, 30, 40, 60, 80, 100, 140, 200, 300, 400, 600, 800, 1024].find(
+  while (peak / unit >= 1000) unit *= base;
+  const step = [1, 2, 3, 4, 6, 8, 10, 14, 20, 30, 40, 60, 80, 100, 140, 200, 300, 400, 600, 800, base].find(
     (s) => s * unit >= peak,
   );
-  return Math.max(4, (step ?? 1024) * unit);
+  return Math.max(4, (step ?? base) * unit);
 }
 // A smooth line through every point that never overshoots them (a monotone
 // cubic), so a peak on the chart is a peak that was measured.
@@ -56,7 +56,7 @@ const day = (d: Date) =>
   d.toLocaleString(undefined, { month: "short", day: "numeric" });
 
 // Round times along the bottom, clear of "Now" at the end.
-function hours(chart: Chart) {
+function hours(chart: { Start: number; Width: number; Points: unknown[] }) {
   const from = chart.Start * 1000;
   const span = chart.Width * chart.Points.length * 1000;
   const at = new Date(from);
@@ -83,38 +83,131 @@ function Total({ text }: { text: string }) {
   return <strong>{amount}{unit && <small> {unit}</small>}</strong>;
 }
 
-export function TrafficChart({
-  node,
-  seconds,
-}: {
-  node: NodeInfo;
-  seconds: string;
-}) {
+type Line = {
+  by: string;
+  name: string;
+  total: string;
+  now?: string;
+};
+type Series = {
+  Start: number;
+  Width: number;
+  Points: ({ samples: number } & Record<string, number>)[];
+};
+
+// Follows a poll. The last range stays, dimmed, until the next one is there.
+function useSeries<T>(node: NodeInfo, what: string, seconds: string, big: boolean) {
   const phone = useMedia("(max-width: 639px)");
-  const { data: fresh, error } = usePoll<Chart>(
-    `${node.ID}/history?seconds=${seconds}&step=${steps[seconds]?.[phone ? 1 : 0] ?? 0}`,
-    seconds === "60" ? 1000 : Number(seconds) < 86400 ? 5000 : 30000,
+  const step = steps[seconds]?.[big && !phone ? 1 : 0] ?? 0;
+  const { data: fresh, error } = usePoll<T>(
+    `${node.ID}/${what}?seconds=${seconds}&step=${step}`,
+    every(seconds),
   );
-  // The last range stays, dimmed, until the next one is there.
-  const kept = useRef<{ range: string; data: Chart }>(undefined);
+  const kept = useRef<{ range: string; data: T }>(undefined);
   if (fresh) kept.current = { range: seconds, data: fresh };
-  const { data, range = "" } = kept.current ?? {};
+  return { ...kept.current, busy: !fresh && !!kept.current, failed: !!error && !fresh };
+}
+
+export function TrafficChart({ node, seconds, big = false }: { node: NodeInfo; seconds: string; big?: boolean }) {
+  const { data, range, busy, failed } = useSeries<Chart>(node, "history", seconds, big);
+  if (failed)
+    return <p className="notice">Couldn’t load traffic history. Retrying…</p>;
+  const live = node.Online && node.Status?.trafficAvailable;
+  return (
+    <Plot
+      label="Sent (TX) and received (RX) rates."
+      data={data}
+      range={range}
+      busy={busy}
+      big={big}
+      base={1024}
+      format={speed}
+      tick={tick}
+      lines={[
+        { by: "up", name: "TX", total: data ? bytes(data.Up) : "—", now: live ? speed(node.Status?.uplink ?? 0) : "" },
+        { by: "down", name: "RX", total: data ? bytes(data.Down) : "—", now: live ? speed(node.Status?.downlink ?? 0) : "" },
+      ]}
+    />
+  );
+}
+
+export function ConnectionsChart({ node, seconds, big = false }: { node: NodeInfo; seconds: string; big?: boolean }) {
+  const { data, range, busy, failed } = useSeries<Openings>(node, "openings", seconds, big);
+  const series = useMemo(
+    () =>
+      data && {
+        ...data,
+        // Per minute, so that both sizes show the same scale. The first and the
+        // last step can be short; too little of one says nothing yet.
+        Points: data.Points.map((n, i) => {
+          const at = data.Start + i * data.Width;
+          const covered =
+            Math.min(data.End + 1, at + data.Width) - Math.max(data.End + 1 - Number(range), at);
+          return { opened: (n * 60) / covered, samples: covered * 2 < data.Width ? 0 : 1 };
+        }),
+      },
+    [data, range],
+  );
+  if (failed)
+    return <p className="notice">Couldn’t load connection history. Retrying…</p>;
+  const whole = (n: number) => n.toLocaleString();
+  return (
+    <Plot
+      label="Connections opened over time."
+      data={series}
+      range={range}
+      busy={busy}
+      big={big}
+      base={1000}
+      format={(_, i) => whole(data?.Points[i] ?? 0)}
+      tick={(n) => whole(n) + "/min"}
+      lines={[
+        {
+          by: "opened",
+          name: "Opened",
+          total: data ? whole(data.Total) : "—",
+          now: node.Online ? whole(node.Status?.connectionsIn ?? 0) + " open" : "",
+        },
+      ]}
+    />
+  );
+}
+
+function Plot({
+  label,
+  data,
+  range = "",
+  busy,
+  big,
+  base,
+  format,
+  tick,
+  lines,
+}: {
+  label: string;
+  data?: Series;
+  range?: string;
+  busy: boolean;
+  big: boolean;
+  base: number; // of the units on the axis
+  format: (n: number, at: number) => string; // for the time pointed at
+  tick: (n: number) => string;
+  lines: Line[];
+}) {
   const [cursor, point] = useState<number | null>(null);
-  const [only, focus] = useState<"up" | "down">();
+  const fade = useId();
+  const [only, focus] = useState<string>();
   const points = data?.Points ?? [];
-  const shown = series.filter((s) => !only || s.by === only);
+  const shown = lines.filter((s) => !only || s.by === only);
   const most = Math.max(0, ...points.flatMap((p) => shown.map((s) => p[s.by])));
   // The scale stays until something no longer fits or all of it is far too
   // small, or a live chart would change with every burst.
   const scale = useRef({ of: "", max: 0 });
-  const of = range + only;
+  const of = `${range} ${only} ${data?.Width}`;
   const old = scale.current;
   if (old.of !== of || most > old.max || most * 5 < old.max)
-    scale.current = { of, max: ceiling(most) };
+    scale.current = { of, max: ceiling(most, base) };
   const { max } = scale.current;
-  if (error && !fresh)
-    return <p className="notice">Couldn’t load traffic history. Retrying…</p>;
-  const live = node.Online && node.Status?.trafficAvailable;
   const last = points.length - 1;
   const at = cursor === null ? undefined : points[cursor];
   const when = (i: number) => {
@@ -126,7 +219,7 @@ export function TrafficChart({
       : (range === "3600" ? "" : day(a) + ", ") + clock(a) + "–" + clock(b);
   };
   // Unsampled time leaves a gap, so each series is one or more runs.
-  const runs = (by: "up" | "down") => {
+  const runs = (by: string) => {
     const found: { from: number; y: number[] }[] = [];
     points.forEach((p, i) => {
       if (!p.samples) return;
@@ -162,24 +255,33 @@ export function TrafficChart({
   };
   const sampled = points.some((p) => p.samples);
   return (
-    <figure className={fresh || !data ? "plot" : "plot busy"}>
+    <figure className={`plot${busy ? " busy" : ""}${big ? " big" : ""}`}>
       <figcaption>
-        {series.map((s) => (
-          <button
-            key={s.by}
-            type="button"
-            className={"series " + s.by}
-            aria-pressed={only === s.by}
-            title={only === s.by ? "Show TX and RX" : `Show only ${s.name}`}
-            onClick={() => focus(only === s.by ? undefined : s.by)}
-          >
-            <span className="rate">
-              <span className="name">{s.name}</span>
-              <span className="sub">{live && speed(node.Status?.[s.rate] ?? 0)}</span>
-            </span>
-            <Total text={data ? bytes(data[s.total]) : "—"} />
-          </button>
-        ))}
+        {lines.map((s) => {
+          const inside = (
+            <>
+              <span className="rate">
+                <span className="name">{s.name}</span>
+                <span className="sub">{s.now}</span>
+              </span>
+              <Total text={s.total} />
+            </>
+          );
+          return big && lines.length > 1 ? (
+            <button
+              key={s.by}
+              type="button"
+              className={"key series " + s.by}
+              aria-pressed={only === s.by}
+              title={only === s.by ? "Show both" : `Show only ${s.name}`}
+              onClick={() => focus(only === s.by ? undefined : s.by)}
+            >
+              {inside}
+            </button>
+          ) : (
+            <div key={s.by} className={"key series " + s.by}>{inside}</div>
+          );
+        })}
       </figcaption>
       <div
         className="plot-area"
@@ -187,8 +289,8 @@ export function TrafficChart({
         role="img"
         aria-label={
           at?.samples
-            ? `${when(cursor!)}: TX ${speed(at.up)}, RX ${speed(at.down)}`
-            : "Sent (TX) and received (RX) rates. Use the arrow keys to read values."
+            ? `${when(cursor!)}: ${shown.map((s) => `${s.name} ${format(at[s.by], cursor!)}`).join(", ")}`
+            : label + " Use the arrow keys to read values."
         }
         onPointerDown={inspect}
         onPointerMove={inspect}
@@ -206,13 +308,13 @@ export function TrafficChart({
           <svg viewBox={`0 0 ${points.length} 100`} preserveAspectRatio="none" aria-hidden>
             {[...shown].reverse().map(({ by }) => (
               <g key={by} className={"series " + by}>
-                <linearGradient id={"fade-" + by} x2="0" y2="1">
+                <linearGradient id={fade + by} x2="0" y2="1">
                   <stop />
                   <stop offset="1" stopOpacity=".1" />
                 </linearGradient>
                 {runs(by).map((r) => (
                   <g key={r.from}>
-                    <path className="area" fill={`url(#fade-${by})`} d={`${r.d}V100H${r.from}Z`} />
+                    <path className="area" fill={`url(#${fade + by})`} d={`${r.d}V100H${r.from}Z`} />
                     <path className="trace" d={r.d} vectorEffect="non-scaling-stroke" />
                   </g>
                 ))}
@@ -234,7 +336,7 @@ export function TrafficChart({
                 ? shown.map((s) => (
                     <span key={s.by} className={"series " + s.by}>
                       {s.name}
-                      <em>{speed(at[s.by])}</em>
+                      <em>{format(at[s.by], cursor)}</em>
                     </span>
                   ))
                 : "No samples"}

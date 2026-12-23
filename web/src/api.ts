@@ -59,6 +59,7 @@ export type Chart = {
   Start: number;
   Width: number;
 };
+export type Openings = { Points: number[]; Total: number; Start: number; Width: number; End: number };
 export const date = (ms: number) =>
   new Date(ms).toLocaleString(undefined, {
     month: "short",
