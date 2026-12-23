@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, type FormEvent } from "react";
+import { Fragment, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, ListFilter, Pencil } from "lucide-react";
 import { Coverage, DeviceName, Lane, NoConnections, RangeAxis, RangePicker, SortHead, useSort } from "./components/audit";
 import { Empty, SearchBox, Segmented } from "./components/controls";
@@ -9,7 +9,7 @@ import { Input } from "./components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip";
 import type { Known } from "./api";
 import { useAudit } from "./data";
-import { groupBy, quiet, total, valueOf, type Dimension, type Flow, type Summary } from "./flows";
+import { amount, groupBy, quiet, total, valueOf, type Bundle, type Dimension, type Summary } from "./flows";
 import { bytes, clock, count, lately } from "./format";
 import { ErrorText } from "./components/ErrorText";
 import { saveDevice, useDeviceIcon, useNames } from "./hooks";
@@ -76,13 +76,13 @@ function List({ kind, place }: { kind: Kind; place: Place }) {
   const [query, search] = usePlaced("query", "");
   const names = useNames();
   const q = query.trim().toLowerCase();
-  const matches = flows.filter((f) =>
+  const matches = useMemo(() => !q ? flows : flows.filter((f) =>
     [
       f[by] || "unknown",
       by === "device" ? names[f.device] : "",
       within ? valueOf(f, within) : "",
     ].some((text) => text?.toLowerCase().includes(q)),
-  );
+  ), [flows, q, by, within, names]);
   const others =
     by === "device"
       ? offline.filter((d) =>
@@ -141,7 +141,7 @@ function List({ kind, place }: { kind: Kind; place: Place }) {
 
 const columns = {
   name: (r: Summary) => r.name,
-  count: (r: Summary) => r.flows.length,
+  count: (r: Summary) => r.count,
   peers: (r: Summary) => r.peers,
   up: (r: Summary) => r.up,
   down: (r: Summary) => r.down,
@@ -193,7 +193,7 @@ function Breakdown({
   peers = true,
   first = 50,
 }: {
-  flows: Flow[];
+  flows: Bundle[];
   offline?: Known[]; // listed after the devices in flows
   by: Dimension;
   within?: "group" | "rule";
@@ -216,7 +216,7 @@ function Breakdown({
     of: new Map(),
   });
   if (ranks.current.order !== order) ranks.current = { order, of: new Map() };
-  const summarize = (list: Flow[], key: Dimension, section = "") => {
+  const summarize = (list: Bundle[], key: Dimension, section = "") => {
     const rank = reading ? ranks.current.of.get(key + section) : undefined;
     const all = groupBy(list, key);
     if (key === "device") all.push(...offline.map(quiet));
@@ -256,7 +256,7 @@ function Breakdown({
       {sites && within !== "group" && (
         <td className="opt-1 clip"><Groups names={r.groups} /></td>
       )}
-      {!sites && <td className={num("count") + " opt-1"}>{r.flows.length.toLocaleString()}</td>}
+      {!sites && <td className={num("count") + " opt-1"}>{r.count.toLocaleString()}</td>}
       {!sites && peers && <td className={num("peers") + " opt-2"}>{r.peers.toLocaleString()}</td>}
       <td className={num("up")}>{bytes(r.up)}</td>
       <td className={num("down")}>{bytes(r.down)}</td>
@@ -358,7 +358,7 @@ function Breakdown({
 function Profile({ kind, name }: { kind: Kind; name: string }) {
   const by = dimension[kind];
   const { flows: all, offline } = useAudit();
-  const flows = all.filter((f) => f[by] === name);
+  const flows = useMemo(() => all.filter((f) => f[by] === name), [all, by, name]);
   const others = (["device", "site", "route"] as const).filter((d) => d !== by);
   const away = by === "device" && offline.find((d) => d.Address === name);
   const here = (extra: Record<string, string> = {}) =>
@@ -378,9 +378,9 @@ function Profile({ kind, name }: { kind: Kind; name: string }) {
           )}
           {flows.length > 0 && (
             <p className="sub">
-              {count(flows.length, "connection")} · TX{" "}
+              {count(amount(flows), "connection")} · TX{" "}
               {bytes(total(flows, "Up"))} · RX {bytes(total(flows, "Down"))} ·{" "}
-              {flows.filter((f) => !f.Ended).length} open now
+              {amount(flows.filter((f) => !f.Ended))} open now
             </p>
           )}
           {away && <p className="sub">Last active {clock(away.Last)}</p>}
@@ -405,7 +405,7 @@ function Profile({ kind, name }: { kind: Kind; name: string }) {
           })}
           <Button variant="outline" className="mt-8" asChild>
             <a href={here()}>
-              Open all {flows.length.toLocaleString()} connections
+              Open all {amount(flows).toLocaleString()} connections
               <ArrowRight aria-hidden />
             </a>
           </Button>

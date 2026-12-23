@@ -170,8 +170,10 @@ decryption of instance secrets and model keys.
 Overview shows the traffic, the path it takes from device to rule to outbound,
 when each device was active, and how the policy groups share it. Point at a
 device, rule or outbound to follow its traffic all the way; select it to open
-the connections behind it. The charts cover 5,000 connections: every open one,
-however long ago it started, then the newest closed ones. Set
+the connections behind it. The charts, Devices and Sites count every connection in
+the chosen range, and every open one however long ago it started. The server
+adds them up, so a week does not mean a large download; above 100,000 different
+rows the oldest are left out, and the page says how far back it goes. Set
 Connections to Record for the instance, because live-only instances only know
 what is open now. Open a device to give it a name and an icon: a
 desktop, laptop, tablet or phone. Both are saved with your account, so they

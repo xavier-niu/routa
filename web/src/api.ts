@@ -35,6 +35,16 @@ export type Connection = {
   Up: number;
   Down: number;
 };
+// Every connection of a time range, those alike added up: see summary.go.
+export type Summed = {
+  From: number;
+  Oldest?: number;
+  Devices: string[];
+  Sites: string[];
+  Rules: string[];
+  Paths: string[][];
+  Rows: number[][];
+};
 export type Group = {
   tag: string;
   selectable: boolean;

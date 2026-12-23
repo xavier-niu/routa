@@ -1,7 +1,7 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { ranges, rowLimit, useAudit } from "../data";
-import type { Flow } from "../flows";
+import { ranges, useAudit } from "../data";
+import { amount, type Bundle } from "../flows";
 import { clock, count, duration } from "../format";
 import { useNames, useStored } from "../hooks";
 import { link } from "../route";
@@ -14,7 +14,7 @@ export function Lane({
   span,
   slices = 80,
 }: {
-  flows: Flow[];
+  flows: Bundle[];
   span?: { from: number; to: number }; // the chosen range when left out
   slices?: number;
 }) {
@@ -24,7 +24,7 @@ export function Lane({
   for (const f of flows) {
     const at = Math.max(0, (f.Started - from) / (to - from || 1));
     const i = Math.min(slices - 1, Math.floor(at * slices));
-    all[i]++;
+    all[i] += f.N ?? 1;
   }
   const peak = Math.max(...all);
   // Square roots keep a single connection visible beside a burst.
@@ -37,7 +37,7 @@ export function Lane({
       viewBox={`0 0 ${slices * 10} 24`}
       preserveAspectRatio="none"
       role="img"
-      aria-label={`${count(flows.length, "connection")}, at most ${peak} in ${duration((to - from) / slices)}`}
+      aria-label={`${count(amount(flows), "connection")}, at most ${peak} in ${duration((to - from) / slices)}`}
     >
       <path d={bars.join("")} />
     </svg>
@@ -56,11 +56,11 @@ export function RangeAxis() {
 }
 
 export function RangePicker() {
-  const { range, setRange, node } = useAudit();
+  const { wanted, setRange, node } = useAudit();
   return (
     <Segmented
       label="Time range"
-      value={range}
+      value={wanted}
       options={ranges.filter((r) => Number(r.value) <= node.RetentionDays * 86400)}
       onChange={setRange}
     />
@@ -83,9 +83,9 @@ export function Coverage() {
   if (oldest)
     return (
       <p className="notice">
-        Showing {rowLimit.toLocaleString()} connections: all open ones, and
-        closed ones back to {clock(oldest)}. Older ones in this range are in{" "}
-        <a href={link("Connections")}>Connections</a> when you search.
+        There are too many connections to add up all of this range. These
+        numbers go back to {clock(oldest)}; older ones are in{" "}
+        <a href={link("Connections")}>Connections</a> when you pick a date.
       </p>
     );
   return null;
@@ -196,5 +196,5 @@ export function SortHead<K extends string>({
   );
 }
 
-export const lasted = (f: Flow, now = Date.now()) =>
+export const lasted = (f: Pick<Bundle, "Started" | "Ended">, now = Date.now()) =>
   duration((f.Ended || now) - f.Started);

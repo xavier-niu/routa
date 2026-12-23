@@ -1,6 +1,6 @@
 // A flow is one recorded connection with the parts an audit asks about pulled
 // out: which device, which site, which port, and the path it took.
-import type { Connection, Known } from "./api";
+import type { Connection, Known, Summed } from "./api";
 
 export type Flow = Connection & {
   device: string;
@@ -9,6 +9,27 @@ export type Flow = Connection & {
   port: string;
   path: string[]; // group first, final outbound last
 };
+
+// What the pages that count connections need of one, or of several that took the
+// same way at about the same time: "Started" and "Ended" are then of the last.
+export type Bundle = Pick<
+  Flow,
+  "device" | "site" | "path" | "Rule" | "Outbound" | "Started" | "Ended" | "Up" | "Down"
+> & { N?: number }; // one when left out
+
+export const toBundles = (v: Summed): Bundle[] =>
+  v.Rows.map(([device, site, path, rule, Started, Ended, N, Up, Down]) => ({
+    device: v.Devices[device],
+    site: v.Sites[site],
+    path: v.Paths[path].slice(1),
+    Outbound: v.Paths[path][0],
+    Rule: v.Rules[rule],
+    Started,
+    Ended,
+    N,
+    Up,
+    Down,
+  }));
 
 export function splitAddress(address: string): [string, string] {
   const v6 = address.match(/^\[(.+)\](?::(\d+))?$/);
@@ -34,7 +55,7 @@ export function toFlow(c: Connection): Flow {
 }
 
 export type Dimension = "device" | "site" | "group" | "rule" | "route";
-export const valueOf = (f: Flow, by: Dimension) =>
+export const valueOf = (f: Bundle, by: Dimension) =>
   by === "group"
     ? (f.path[0] ?? "")
     : by === "rule"
@@ -45,7 +66,8 @@ export const valueOf = (f: Flow, by: Dimension) =>
 
 export type Summary = {
   name: string;
-  flows: Flow[];
+  flows: Bundle[];
+  count: number; // of connections
   active: number;
   up: number;
   down: number;
@@ -54,8 +76,16 @@ export type Summary = {
   groups: string[]; // policy groups, busiest first
   peers: number; // distinct devices, or distinct sites when grouping devices
 };
-export function groupBy(flows: Flow[], by: Dimension): Summary[] {
-  const groups = new Map<string, Flow[]>();
+// Pointing at a chart draws it again, so what the same list came to is kept.
+const known = new WeakMap<Bundle[], Map<Dimension, Summary[]>>();
+export function groupBy(flows: Bundle[], by: Dimension): Summary[] {
+  const kept = known.get(flows) ?? new Map<Dimension, Summary[]>();
+  known.set(flows, kept);
+  if (!kept.has(by)) kept.set(by, summarize(flows, by));
+  return [...kept.get(by)!]; // callers sort it
+}
+function summarize(flows: Bundle[], by: Dimension): Summary[] {
+  const groups = new Map<string, Bundle[]>();
   for (const f of flows) {
     const key = valueOf(f, by);
     const group = groups.get(key);
@@ -65,12 +95,13 @@ export function groupBy(flows: Flow[], by: Dimension): Summary[] {
   return [...groups].map(([name, list]) => ({
     name,
     flows: list,
-    active: list.filter((f) => !f.Ended).length,
+    count: amount(list),
+    active: amount(list.filter((f) => !f.Ended)),
     up: total(list, "Up"),
     down: total(list, "Down"),
-    last: Math.max(...list.map((f) => f.Started)),
-    seen: Math.max(...list.map((f) => f.Ended || Infinity)),
-    groups: ranked(list.map((f) => valueOf(f, "group"))),
+    last: list.reduce((last, f) => Math.max(last, f.Started), 0),
+    seen: list.reduce((last, f) => Math.max(last, f.Ended || Infinity), 0),
+    groups: ranked(list),
     peers: new Set(list.map((f) => (by === "device" ? f.site : f.device))).size,
   }));
 }
@@ -78,6 +109,7 @@ export function groupBy(flows: Flow[], by: Dimension): Summary[] {
 export const quiet = (d: Known): Summary => ({
   name: d.Address,
   flows: [],
+  count: 0,
   active: 0,
   up: 0,
   down: 0,
@@ -86,10 +118,15 @@ export const quiet = (d: Known): Summary => ({
   groups: [],
   peers: 0,
 });
-function ranked(names: string[]) {
+function ranked(flows: Bundle[]) {
   const seen = new Map<string, number>();
-  for (const n of names) if (n) seen.set(n, (seen.get(n) ?? 0) + 1);
+  for (const f of flows) {
+    const n = valueOf(f, "group");
+    if (n) seen.set(n, (seen.get(n) ?? 0) + (f.N ?? 1));
+  }
   return [...seen].sort((a, b) => b[1] - a[1]).map(([n]) => n);
 }
-export const total = (flows: Flow[], key: "Up" | "Down") =>
+export const amount = (flows: Bundle[]) =>
+  flows.reduce((sum, f) => sum + (f.N ?? 1), 0);
+export const total = (flows: Bundle[], key: "Up" | "Down") =>
   flows.reduce((sum, f) => sum + f[key], 0);

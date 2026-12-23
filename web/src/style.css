@@ -994,7 +994,9 @@ i.down {
   font-weight: 600;
 }
 .share li .sub {
+  flex: none;
   min-width: 52px;
+  white-space: nowrap;
   text-align: right;
 }
 
@@ -3065,6 +3067,14 @@ button.tile:disabled {
 @media (max-width: 380px) {
   .workspace {
     padding-inline: 10px;
+  }
+  .pair .share {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .pair .donut {
+    width: 132px;
+    margin: 8px auto;
   }
   .filters {
     margin-inline: -10px;

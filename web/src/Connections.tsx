@@ -22,7 +22,7 @@ import { DeviceMark, GroupTag, Route, RuleName, RuleText, SiteMark } from "./com
 import { Button } from "./components/ui/button";
 import { ErrorText } from "./components/ErrorText";
 import { Input } from "./components/ui/input";
-import { rowLimit, useAudit } from "./data";
+import { useAudit } from "./data";
 import { matches, periodName, periods, request, sizeName, sizes } from "./filters";
 import { splitAddress, toFlow, total, valueOf, type Flow } from "./flows";
 import { bytes, clock, count, stretch, time } from "./format";
@@ -31,6 +31,7 @@ import { usePlaced, useReading } from "./reading";
 import { brief, target } from "./rule";
 import { link, type Place } from "./route";
 
+const rowLimit = 5000;
 // In the order of the filters. Those of "exact" are compared with each row too.
 const exact = ["site", "device", "rule", "group", "route", "port", "network"] as const;
 type Exact = (typeof exact)[number];

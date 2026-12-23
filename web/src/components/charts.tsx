@@ -1,16 +1,9 @@
 import { ChevronDown } from "lucide-react";
 // Charts that show what a list cannot: shares, paths, rhythm and proportion.
 // Every mark links to the connections behind it.
-import {
-  useCallback,
-  useRef,
-  useState,
-  type PointerEvent,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { memo, useCallback, useMemo, useRef, useState, type PointerEvent, type CSSProperties, type ReactNode } from "react";
 import { useAudit } from "../data";
-import { groupBy, quiet, valueOf, type Flow, type Summary } from "../flows";
+import { amount as amountOf, groupBy, quiet, valueOf, type Bundle, type Summary } from "../flows";
 import { bytes, clock, count } from "../format";
 import { useMedia, useNames } from "../hooks";
 import { link } from "../route";
@@ -156,8 +149,25 @@ const metrics = [
   { value: "count", label: "Connections" },
 ] as const;
 
+// When something happened makes no difference to the way it took.
+function ways(flows: Bundle[]): Bundle[] {
+  const all = new Map<string, Bundle & { N: number }>();
+  for (const f of flows) {
+    const key = [f.device, f.Rule, f.Outbound, valueOf(f, "group")].join("\n");
+    const w = all.get(key);
+    if (!w) all.set(key, { ...f, N: f.N ?? 1 });
+    else {
+      w.N += f.N ?? 1;
+      w.Up += f.Up;
+      w.Down += f.Down;
+    }
+  }
+  return [...all.values()];
+}
+
 export function Paths() {
-  const { flows } = useAudit();
+  const { flows: all } = useAudit();
+  const flows = useMemo(() => ways(all), [all]);
   const names = useNames();
   const [metric, measure] = useState<"traffic" | "count">("traffic");
   const [hot, light] = useState<string>();
@@ -165,7 +175,7 @@ export function Paths() {
   const { on, note } = useNote();
   const wide = width >= 640;
   const roomy = width >= 900;
-  const worth = (f: Flow) => (metric === "count" ? 1 : f.Up + f.Down);
+  const worth = (f: Bundle) => (metric === "count" ? (f.N ?? 1) : f.Up + f.Down);
   const used = flows.filter((f) => worth(f) > 0);
   const whole = used.reduce((sum, f) => sum + worth(f), 0);
 
@@ -193,10 +203,10 @@ export function Paths() {
       value: rest.reduce((sum, [, s]) => sum + s.value, 0),
     };
     const find = new Map(nodes.map((n) => [n.name, n]));
-    return { nodes, others, of: (f: Flow) => find.get(valueOf(f, by)) ?? others };
+    return { nodes, others, of: (f: Bundle) => find.get(valueOf(f, by)) ?? others };
   };
   const devices = column("device"), rules = column("rule"), routes = column("route");
-  const pathOf = (f: Flow) => [devices.of(f), rules.of(f), routes.of(f)];
+  const pathOf = (f: Bundle) => [devices.of(f), rules.of(f), routes.of(f)];
 
   // Rules of one policy group sit together, and outbounds follow the rules
   // that lead to them, so ribbons cross as little as possible.
@@ -487,12 +497,12 @@ export function Rhythm() {
       )
     : Array.from({ length: minutes ? 30 : 24 }, (_, i, n = minutes ? 30 : 24) => (Math.floor(to / step) - n + 1 + i) * step);
   const devices = [
-    ...groupBy(flows, "device").sort((a, b) => b.flows.length - a.flows.length),
+    ...groupBy(flows, "device").sort((a, b) => b.count - a.count),
     ...offline.map(quiet),
   ];
   // The busiest few. The others open below them, up to a list that is still quick
   // to read; the rest are on the Devices page.
-  const listed = devices.slice(0, 20).map((d) => {
+  const listed = useMemo(() => devices.slice(0, 20).map((d) => {
     const squares = new Map<number, Square>(
       starts.map((t) => [t, { start: t, end: t + step, all: 0 }]),
     );
@@ -501,10 +511,10 @@ export function Rhythm() {
       if (minutes) at.setMinutes(at.getMinutes() & ~1, 0, 0);
       else at.setHours(week ? at.getHours() - (at.getHours() % 6) : at.getHours(), 0, 0, 0);
       const s = squares.get(at.getTime());
-      if (s) s.all++;
+      if (s) s.all += f.N ?? 1;
     }
     return { name: d.name, squares };
-  });
+  }), [flows, offline, to, range]);
   const peak = Math.max(1, ...listed.flatMap((d) => [...d.squares.values()].map((s) => s.all)));
   // One more than fits is shown rather than folded: the button is as tall.
   const first = wide ? 10 : 5;
@@ -524,7 +534,7 @@ export function Rhythm() {
         {...on(
           <>
             <b>{dayName(s.start)}, {time(s.start)}–{time(s.end)}</b>
-            <span>Not loaded, only the newest connections are</span>
+            <span>Too long ago to be counted here</span>
           </>,
         )}
       />
@@ -599,7 +609,7 @@ export function Rhythm() {
             Less
             {[0, 1, 2, 3, 4].map((n) => <i key={n} className={"l" + n} />)}
             More
-            {oldest && starts[0] < oldest && <span className="key"><i className="unknown" />Not loaded</span>}
+            {oldest && starts[0] < oldest && <span className="key"><i className="unknown" />Not counted</span>}
           </p>
         </div>
         {note}
@@ -609,21 +619,21 @@ export function Rhythm() {
 }
 
 // The list below at one glance: connections over time, stacked by device.
-export function DeviceBars({ flows }: { flows: Flow[] }) {
+export function DeviceBars({ flows }: { flows: Bundle[] }) {
   const { from, to } = useAudit();
   const names = useNames();
   const [ref, width] = useWidth<HTMLDivElement>();
   const { on, note } = useNote();
   const slices = width < 560 ? 30 : 72;
   const step = (to - from) / slices;
-  const ranked = groupBy(flows, "device").sort((a, b) => b.flows.length - a.flows.length);
+  const ranked = groupBy(flows, "device").sort((a, b) => b.count - a.count);
   const shown = ranked.slice(0, ranked.length > 6 ? 5 : 6).map((d) => d.name);
   const others = ranked.length - shown.length;
   const bars = Array.from({ length: slices }, () => new Array<number>(shown.length + 1).fill(0));
   for (const f of flows) {
     const i = Math.min(slices - 1, Math.max(0, Math.floor((f.Started - from) / step)));
     const k = shown.indexOf(f.device);
-    bars[i][k < 0 ? shown.length : k]++;
+    bars[i][k < 0 ? shown.length : k] += f.N ?? 1;
   }
   const sums = bars.map((b) => b.reduce((sum, n) => sum + n, 0));
   const peak = Math.max(1, ...sums);
@@ -640,7 +650,7 @@ export function DeviceBars({ flows }: { flows: Flow[] }) {
           {others > 0 && <li><i />{label(shown.length)}</li>}
         </ul>
       </header>
-      <div className="chart bars" ref={ref} role="img" aria-label={`${count(flows.length, "connection")}, at most ${peak} at a time`}>
+      <div className="chart bars" ref={ref} role="img" aria-label={`${count(amountOf(flows), "connection")}, at most ${peak} at a time`}>
         <span className="peak">{peak.toLocaleString()}</span>
         <div className="bars-plot">
           {bars.map((b, i) => (
@@ -711,14 +721,14 @@ function squarify<T>(items: { item: T; value: number }[], width: number, height:
 
 // When a site was in use: connections open in each slice of the range, so one
 // long upload shows as a block and not as a single bar.
-function Usage({ of, width, height }: { of: Flow[]; width: number; height: number }) {
+const Usage = memo(function Usage({ of, width, height }: { of: Bundle[]; width: number; height: number }) {
   const { from, to } = useAudit();
   const slices = Math.max(6, Math.min(72, Math.floor(width / 7)));
   const step = (to - from) / slices;
   const slice = (t: number) => Math.min(slices - 1, Math.max(0, Math.floor((t - from) / step)));
   const all = new Array<number>(slices).fill(0);
   for (const f of of)
-    for (let i = slice(f.Started); i <= slice(f.Ended || to); i++) all[i]++;
+    for (let i = slice(f.Started); i <= slice(f.Ended || to); i++) all[i] += f.N ?? 1;
   const peak = Math.max(...all);
   const bar = width / slices;
   const bars = all.map((n, i) => {
@@ -730,7 +740,7 @@ function Usage({ of, width, height }: { of: Flow[]; width: number; height: numbe
       <path d={bars.join("")} />
     </svg>
   );
-}
+});
 
 const othersKey = "\0others";
 function merge(rows: Summary[]): Summary {
@@ -738,6 +748,7 @@ function merge(rows: Summary[]): Summary {
   return {
     ...rows[0],
     flows,
+    count: amountOf(flows),
     up: rows.reduce((sum, r) => sum + r.up, 0),
     down: rows.reduce((sum, r) => sum + r.down, 0),
     groups: [],
@@ -745,13 +756,8 @@ function merge(rows: Summary[]): Summary {
   };
 }
 
-export function SiteMap({ flows }: { flows: Flow[] }) {
-  const [ref, width] = useWidth<HTMLDivElement>();
-  const { on, note } = useNote();
+function layOut(flows: Bundle[], width: number, height: number, phone: boolean) {
   const all = busiest(groupBy(flows, "site")).filter((r) => size(r) > 0);
-  if (all.length < 2) return null;
-  const phone = width < 560;
-  const height = phone ? 380 : 340;
   const whole = all.reduce((sum, r) => sum + size(r), 0);
   // As many sites as can be read, and one block for the rest. That block has
   // its true size too, unless it would be too small for its name.
@@ -760,7 +766,7 @@ export function SiteMap({ flows }: { flows: Flow[] }) {
     const items = all.slice(0, n).map((r) => ({ item: r, value: size(r) }));
     if (rest.length)
       items.push({
-        item: { ...merge(rest), name: othersKey },
+        item: { ...rest[0], name: othersKey },
         value: Math.max(rest.reduce((sum, r) => sum + size(r), 0), whole * least),
       });
     items.sort((a, b) => b.value - a.value);
@@ -778,6 +784,20 @@ export function SiteMap({ flows }: { flows: Flow[] }) {
         break;
       }
     }
+  // Added up once it is known which sites are in it.
+  tiles = tiles.map((t) =>
+    t.item.name === othersKey ? { ...t, item: { ...merge(all.slice(kept)), name: othersKey } } : t,
+  );
+  return { all, whole, kept, tiles };
+}
+
+export function SiteMap({ flows }: { flows: Bundle[] }) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const { on, note } = useNote();
+  const phone = width < 560;
+  const height = phone ? 380 : 340;
+  const { all, whole, kept, tiles } = useMemo(() => layOut(flows, width, height, phone), [flows, width, height, phone]);
+  if (all.length < 2) return null;
   // Hundreds of sites of the same size have no shape worth drawing.
   if (width && !kept) return null;
   const rows = all.slice(0, kept);
@@ -795,7 +815,7 @@ export function SiteMap({ flows }: { flows: Flow[] }) {
               const rest = r.name === othersKey;
               const name = rest ? "Others" : r.name || "Unknown";
               // What fits: everything, or the essentials.
-              const large = w >= 214 && h >= 170;
+              const large = w >= 236 && h >= 170;
               const counted = rest && !large && h >= 74;
               const text = (large ? 118 : 46) + (counted ? 18 : 0);
               const room = h - text - 8;
@@ -811,7 +831,7 @@ export function SiteMap({ flows }: { flows: Flow[] }) {
                       <b>{name}</b>
                       <span>{bytes(size(r))}, {percent(size(r), whole)} of traffic</span>
                       <Amounts of={r} />
-                      <span>{count(r.flows.length, "connection")} from {count(r.peers, "device")}</span>
+                      <span>{count(r.count, "connection")} from {count(r.peers, "device")}</span>
                       {rest
                         ? all.slice(kept, kept + 5).map((o) => (
                             <span key={o.name} className="by">{o.name || "Unknown"}<em>{bytes(size(o))}</em></span>
@@ -833,7 +853,7 @@ export function SiteMap({ flows }: { flows: Flow[] }) {
                       <span>
                         {rest
                           ? count(others, "site")
-                          : `${count(r.flows.length, "connection")} from ${count(r.peers, "device")}`}
+                          : `${count(r.count, "connection")} from ${count(r.peers, "device")}`}
                       </span>
                     </span>
                   )}
