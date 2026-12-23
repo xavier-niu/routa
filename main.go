@@ -186,17 +186,30 @@ func (s *server) handler() http.Handler {
 			fn(w, r, n)
 		})
 	}
-	route("GET /api/{id}/history", func(w http.ResponseWriter, r *http.Request, n *node) {
-		seconds, _ := strconv.ParseInt(r.URL.Query().Get("seconds"), 10, 64)
+	buckets := func(r *http.Request) (seconds, step int64) {
+		seconds, _ = strconv.ParseInt(r.URL.Query().Get("seconds"), 10, 64)
 		switch seconds {
 		case 60, 900, 3600, 86400, 604800:
 		default:
 			seconds = 60
 		}
-		step, _ := strconv.ParseInt(r.URL.Query().Get("step"), 10, 64)
+		step, _ = strconv.ParseInt(r.URL.Query().Get("step"), 10, 64)
 		if step < 1 || seconds/step > 400 || seconds/step < 10 {
 			step = seconds / 60
 		}
+		return seconds, step
+	}
+	route("GET /api/{id}/openings", func(w http.ResponseWriter, r *http.Request, n *node) {
+		if n.cfg.Connections != "record" {
+			send(w, openings{Points: []int64{}}, nil)
+			return
+		}
+		seconds, step := buckets(r)
+		data, err := n.connectionsDB.openings(r.Context(), n.cfg.ID, time.Now(), seconds, step)
+		send(w, data, err)
+	})
+	route("GET /api/{id}/history", func(w http.ResponseWriter, r *http.Request, n *node) {
+		seconds, step := buckets(r)
 		data, err := n.trafficDB.history(r.Context(), n.cfg.ID, time.Now().Add(-time.Second), seconds, step)
 		send(w, data, err)
 	})

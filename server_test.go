@@ -495,3 +495,24 @@ func TestHistoryBuckets(t *testing.T) {
 		t.Fatal("a bucket changed while time went on")
 	}
 }
+
+func TestOpenings(t *testing.T) {
+	s := database(t, filepath.Join(t.TempDir(), "openings.db"))
+	now := time.Unix(1_790_000_123, 0)
+	for i := range int64(130) { // one a minute, half of them still open
+		started := (now.Unix() - i*60) * 1000
+		_, err := s.Exec(`INSERT INTO connections(node,id,started,ended,source,destination,domain,network,outbound,rule,up,down)
+ VALUES('a',?,?,?,'','','','','','',0,0),('b',?,?,0,'','','','','','',0,0)`, i, started, started*(i%2), i, started)
+		check(t, err)
+	}
+	v, err := s.openings(t.Context(), "a", now, 3600, 600)
+	check(t, err)
+	if v.Total != 60 || v.Start%600 != 0 || len(v.Points) != 7 || v.Points[3] != 10 || v.End != now.Unix() {
+		t.Fatal(v)
+	}
+	h, err := s.history(t.Context(), "a", now, 3600, 600)
+	check(t, err)
+	if h.Start != v.Start || len(h.Points) != len(v.Points) {
+		t.Fatal("the two charts do not line up")
+	}
+}

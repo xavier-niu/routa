@@ -489,6 +489,35 @@ func (s *store) history(ctx context.Context, node string, now time.Time, seconds
 	return h, rows.Err()
 }
 
+// openings counts the connections opened in each bucket of a range, with the
+// same buckets as history.
+type openings struct {
+	Points                   []int64
+	Total, Start, Width, End int64
+}
+
+func (s *store) openings(ctx context.Context, node string, now time.Time, seconds, width int64) (openings, error) {
+	first := now.Unix() - seconds + 1
+	v := openings{Start: first - first%width, Width: width, End: now.Unix()}
+	v.Points = make([]int64, (now.Unix()-v.Start)/width+1)
+	// Beside the writer: a busy week has a lot to count.
+	rows, err := s.reader.QueryContext(ctx, `SELECT (started/1000-?)/? AS bucket,count(*)
+ FROM connections WHERE node=? AND started>=? AND started<? GROUP BY bucket`, v.Start, width, node, first*1000, (now.Unix()+1)*1000)
+	if err != nil {
+		return v, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var i, n int64
+		if err = rows.Scan(&i, &n); err != nil {
+			return v, err
+		}
+		v.Points[i] = n
+		v.Total += n
+	}
+	return v, rows.Err()
+}
+
 func appName(p *pb.ProcessInfo) string {
 	if names := p.GetPackageNames(); len(names) > 0 {
 		return strings.Join(names, ", ")
