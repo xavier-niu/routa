@@ -586,25 +586,50 @@ main {
 .series.down {
   --series: var(--download);
 }
+/* Two keys: each shows its own line alone while it is pressed. The width has
+   room for the longest values, so nothing moves while the speeds change. */
 .plot figcaption {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 36px;
-  margin-bottom: 18px;
+  gap: 8px;
+  margin: 0 0 20px -2px;
 }
-.plot figcaption > div {
+.plot figcaption button {
   display: flex;
   align-items: baseline;
   gap: 10px;
+  min-width: 296px;
+  padding: 8px 14px 9px 12px;
+  border-radius: 13px;
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px transparent;
+  text-align: left;
+  transition: background-color 0.2s, box-shadow 0.2s, opacity 0.2s,
+    transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
 }
-.plot h3 {
+.plot figcaption button:active {
+  transform: scale(0.975);
+  transition-duration: 0.2s, 0.2s, 0.2s, 0.06s;
+}
+.plot figcaption button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--series) 9%, var(--sheet));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--series) 38%, transparent);
+}
+.plot figcaption:has([aria-pressed="true"]) button[aria-pressed="false"] {
+  opacity: 0.55;
+}
+@media (hover: hover) {
+  .plot figcaption button:hover {
+    background: color-mix(in srgb, var(--series) 9%, var(--sheet));
+    opacity: 1 !important;
+  }
+}
+.plot .name {
   display: flex;
   align-items: baseline;
   gap: 7px;
   font-weight: 500;
 }
-.plot h3::before {
+.plot .name::before {
   content: "";
   width: 12px;
   height: 3px;
@@ -613,22 +638,35 @@ main {
   background: var(--series);
 }
 .plot strong {
-  font-size: 27px;
+  font-size: 25px;
   font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .plot figcaption .sub {
-  font-variant-numeric: tabular-nums;
-}
-.plot figcaption .at {
   margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.plot svg,
+.plot strong {
+  transition: opacity 0.2s;
+}
+.plot.busy svg,
+.plot.busy strong {
+  opacity: 0.4;
 }
 .plot-area {
   position: relative;
   height: 214px;
   margin-left: 68px;
+  border-radius: 4px;
+  cursor: crosshair;
   touch-action: pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .plot-area svg {
   position: absolute;
@@ -636,6 +674,16 @@ main {
   width: 100%;
   height: 100%;
   overflow: visible;
+}
+/* Cut at the top, where a line leaves while the scale changes. */
+.plot-area svg {
+  clip-path: inset(-3px -4px -2px -4px);
+}
+.plot-area .series {
+  transition: opacity 0.2s;
+}
+.plot-area .series.out {
+  opacity: 0;
 }
 .plot-area stop {
   stop-color: var(--series);
@@ -672,14 +720,29 @@ main {
   place-items: center;
   color: var(--ink-2);
 }
+.scrub {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+/* What comes after the cursor steps back. */
+.ahead {
+  position: absolute;
+  inset: -4px -5px 0 var(--x);
+  background: var(--sheet);
+  opacity: 0.6;
+}
 .cursor {
   position: absolute;
-  inset-block: 0;
+  inset-block: -4px 0;
+  left: var(--x);
   width: 1px;
   background: var(--soft);
 }
-.cursor-dot {
+.cursor-dot,
+.live-dot {
   position: absolute;
+  left: var(--x, 100%);
   width: 9px;
   height: 9px;
   margin: -4.5px;
@@ -687,12 +750,84 @@ main {
   background: var(--series);
   box-shadow: 0 0 0 2px var(--sheet);
 }
+.cursor-dot {
+  box-shadow: 0 0 0 2px var(--sheet),
+    0 0 0 7px color-mix(in srgb, var(--series) 20%, transparent);
+}
+.live-dot {
+  width: 7px;
+  height: 7px;
+  margin: -3.5px;
+  pointer-events: none;
+}
+.live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--series);
+  opacity: 0;
+}
+/* On the side with more room, and always inside the chart. */
+.plot .at {
+  position: absolute;
+  top: 2px;
+  left: min(var(--x) + 16px, 100% - 164px);
+  z-index: 5;
+  display: grid;
+  gap: 2px;
+  width: 164px;
+  padding: 9px 12px 10px;
+  border-radius: 12px;
+  background: var(--sheet);
+  box-shadow: var(--float);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.plot .at.before {
+  left: max(var(--x) - 180px, 0px);
+}
+.plot .at b {
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.plot .at span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.plot .at span::before {
+  content: "";
+  width: 9px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--series);
+}
+.plot .at em {
+  margin-left: auto;
+  color: var(--ink);
+  font-style: normal;
+  font-weight: 500;
+}
 .plot-axis {
+  position: relative;
   display: flex;
   justify-content: space-between;
+  min-height: 18px;
   margin: 8px 0 0 68px;
   color: var(--ink-2);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.plot-axis > :last-child {
+  margin-left: auto;
+}
+.mark-at {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 
 /* Traffic by direction */
@@ -2599,8 +2734,26 @@ button.tile:disabled {
   .stop.rule {
     padding: 0 2px;
   }
+  .plot figcaption button {
+    display: grid;
+    flex: 1;
+    grid-template-columns: auto 1fr;
+    gap: 2px 8px;
+    min-width: 0;
+    padding: 9px 11px 10px;
+  }
   .plot strong {
+    grid-row: 2;
+    grid-column: 1 / -1;
     font-size: 21px;
+  }
+  .plot .now {
+    display: none;
+  }
+  /* Every other time, and none that would touch "Now". */
+  .mark-at:nth-child(even),
+  .mark-at.late {
+    display: none;
   }
   .plot-area,
   .plot-axis {
@@ -2624,9 +2777,6 @@ button.tile:disabled {
   }
   .grouped tbody tr:not(.group-row) > :first-child {
     padding-left: 18px;
-  }
-  .plot figcaption {
-    gap: 4px 20px;
   }
   .opt-1 {
     display: none;
@@ -2764,6 +2914,42 @@ button.tile:disabled {
     from {
       opacity: 0;
     }
+  }
+  /* The lines draw themselves once for each range. */
+  .plot-area svg {
+    animation: draw 0.7s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  @keyframes draw {
+    from {
+      clip-path: inset(-3px 100% -2px -4px);
+    }
+  }
+  .live-dot {
+    animation: appear 0.3s 0.55s ease-out backwards;
+  }
+  .live-dot::after {
+    animation: pulse-out 2.4s ease-out infinite;
+  }
+  @keyframes pulse-out {
+    from {
+      opacity: 0.45;
+    }
+    70%,
+    to {
+      opacity: 0;
+      transform: scale(3.4);
+    }
+  }
+  /* Short enough to stay with the hand, long enough to be seen moving. */
+  .ahead,
+  .cursor,
+  .cursor-dot,
+  .plot .at {
+    transition: left 0.11s cubic-bezier(0.2, 0.8, 0.2, 1),
+      top 0.11s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .scrub {
+    animation: appear 0.12s ease-out;
   }
   .rail nav a,
   .rail-foot button,

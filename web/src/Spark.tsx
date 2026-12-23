@@ -1,6 +1,13 @@
-import { useState, type PointerEvent, type KeyboardEvent } from "react";
-import { date, usePoll, type Chart, type NodeInfo } from "./api";
+import {
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
+import { usePoll, type Chart, type NodeInfo } from "./api";
 import { bytes, speed } from "./format";
+import { useGlide } from "./hooks";
 
 const series = [
   { by: "down", name: "RX", rate: "downlink", total: "Down" },
@@ -36,6 +43,38 @@ function curve(from: number, y: number[]) {
 }
 const tick = (n: number) => speed(n).replace(/\.0+ |(\.\d*[1-9])0+ /, "$1 ");
 
+const two = (n: number) => String(n).padStart(2, "0");
+const clock = (d: Date) => two(d.getHours()) + ":" + two(d.getMinutes());
+const day = (d: Date) =>
+  d.toLocaleString(undefined, { month: "short", day: "numeric" });
+
+// Round times along the bottom, clear of "Now" at the end.
+function hours(chart: Chart) {
+  const from = chart.Start * 1000;
+  const span = chart.Width * (chart.Points.length - 1) * 1000;
+  const at = new Date(from);
+  const [text, next] =
+    span > 2 * 86400_000
+      ? [day, () => at.setDate(at.getDate() + 1)]
+      : span > 7200_000
+        ? [clock, () => at.setHours(at.getHours() + 4)]
+        : [clock, () => at.setMinutes(at.getMinutes() + 10)];
+  if (text === day) at.setHours(0, 0, 0, 0);
+  else if (span > 7200_000) at.setHours(at.getHours() - (at.getHours() % 4), 0, 0, 0);
+  else at.setMinutes(at.getMinutes() - (at.getMinutes() % 10), 0, 0);
+  const found: { left: number; text: string }[] = [];
+  for (; at.getTime() < from + span; next()) {
+    const left = (100 * (at.getTime() - from)) / span;
+    if (left > 3 && left < 92) found.push({ left, text: text(at) });
+  }
+  return found;
+}
+
+// A number that rolls to its next value.
+function Rolling({ value, format }: { value: number; format: (n: number) => string }) {
+  return format(useGlide(value, "", 450));
+}
+
 export function TrafficChart({
   node,
   seconds,
@@ -43,20 +82,36 @@ export function TrafficChart({
   node: NodeInfo;
   seconds: string;
 }) {
-  const { data, error } = usePoll<Chart>(
+  const { data: fresh, error } = usePoll<Chart>(
     node.ID + "/history?seconds=" + seconds,
     seconds === "60" ? 1000 : Number(seconds) < 86400 ? 5000 : 30000,
   );
+  // The last range stays, dimmed, until the next one is there.
+  const kept = useRef<{ range: string; data: Chart }>(undefined);
+  if (fresh) kept.current = { range: seconds, data: fresh };
+  const { data, range = "" } = kept.current ?? {};
   const [cursor, point] = useState<number | null>(null);
-  if (error && !data)
+  const [only, focus] = useState<"up" | "down">();
+  const points = data?.Points ?? [];
+  const max = useGlide(
+    ceiling(Math.max(0, ...points.flatMap((p) => (only ? p[only] : [p.up, p.down])))),
+    range,
+  );
+  if (error && !fresh)
     return <p className="notice">Couldn’t load traffic history. Retrying…</p>;
   const live = node.Online && node.Status?.trafficAvailable;
-  const points = data?.Points ?? [];
-  const max = ceiling(Math.max(0, ...points.flatMap((p) => [p.up, p.down])));
   const last = points.length - 1;
   const at = cursor === null ? undefined : points[cursor];
-  const when = (i: number) =>
-    date(((data?.Start ?? 0) + (data?.Width ?? 1) * i) * 1000);
+  const shown = series.filter((s) => !only || s.by === only);
+  const top = (value: number) => 100 * (1 - value / max) + "%";
+  const when = (i: number) => {
+    const [a, b] = [i, i + 1].map(
+      (n) => new Date(((data?.Start ?? 0) + (data?.Width ?? 1) * n) * 1000),
+    );
+    return range === "60"
+      ? clock(a) + ":" + two(a.getSeconds())
+      : (range === "3600" ? "" : day(a) + ", ") + clock(a) + "–" + clock(b);
+  };
   // Unsampled time leaves a gap, so each series is one or more runs.
   const runs = (by: "up" | "down") => {
     const found: { from: number; to: number; y: number[] }[] = [];
@@ -72,41 +127,48 @@ export function TrafficChart({
     return found.map((r) => ({ ...r, d: curve(r.from, r.y) }));
   };
   const inspect = (e: PointerEvent<HTMLDivElement>) => {
+    if (last < 1) return;
     const box = e.currentTarget.getBoundingClientRect();
     const i = Math.round((last * (e.clientX - box.left)) / box.width);
     point(Math.max(0, Math.min(last, i)));
   };
   const step = (e: KeyboardEvent) => {
-    const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-    if (!move) return;
+    if (e.key === "Escape") return point(null);
+    const to = {
+      ArrowLeft: (cursor ?? last + 1) - 1,
+      ArrowRight: (cursor ?? last) + 1,
+      Home: 0,
+      End: last,
+    }[e.key];
+    if (to === undefined) return;
     e.preventDefault();
-    point(Math.max(0, Math.min(last, (cursor ?? last) + move)));
+    point(Math.max(0, Math.min(last, to)));
   };
   const sampled = points.some((p) => p.samples);
   return (
-    <figure className="plot">
+    <figure className={fresh || !data ? "plot" : "plot busy"}>
       <figcaption>
         {[...series].reverse().map((s) => (
-          <div key={s.by} className={"series " + s.by}>
-            <h3>{s.name}</h3>
-            <strong>{data ? bytes(data[s.total]) : "—"}</strong>
+          <button
+            key={s.by}
+            type="button"
+            className={"series " + s.by}
+            aria-pressed={only === s.by}
+            title={only === s.by ? "Show TX and RX" : `Show only ${s.name}`}
+            onClick={() => focus(only === s.by ? undefined : s.by)}
+          >
+            <span className="name">{s.name}</span>
+            <strong>{data ? <Rolling value={data[s.total]} format={bytes} /> : "—"}</strong>
             <span className="sub">
-              {at
-                ? at.samples
-                  ? speed(at[s.by])
-                  : "—"
-                : live
-                  ? speed(node.Status?.[s.rate] ?? 0) + " now"
-                  : ""}
+              {live && (
+                <>
+                  <Rolling value={node.Status?.[s.rate] ?? 0} format={speed} />
+                  <span className="now"> now</span>
+                </>
+              )}
             </span>
-          </div>
+          </button>
         ))}
-        {at && (
-          <span className="sub at">
-            {!at.samples && "No samples at "}
-            {when(cursor!)}
-          </span>
-        )}
       </figcaption>
       <div
         className="plot-area"
@@ -120,6 +182,7 @@ export function TrafficChart({
         onPointerDown={inspect}
         onPointerMove={inspect}
         onPointerLeave={() => point(null)}
+        onPointerCancel={() => point(null)}
         onKeyDown={step}
         onBlur={() => point(null)}
       >
@@ -129,9 +192,9 @@ export function TrafficChart({
           </span>
         ))}
         {sampled && (
-          <svg viewBox={`0 0 ${last || 1} 100`} preserveAspectRatio="none" aria-hidden>
+          <svg key={range} viewBox={`0 0 ${last || 1} 100`} preserveAspectRatio="none" aria-hidden>
             {series.map(({ by }) => (
-              <g key={by} className={"series " + by}>
+              <g key={by} className={`series ${by}${only && only !== by ? " out" : ""}`}>
                 <linearGradient id={"wash-" + by} x2="0" y2="1">
                   <stop stopOpacity=".26" />
                   <stop offset="1" stopOpacity="0" />
@@ -151,25 +214,39 @@ export function TrafficChart({
           </svg>
         )}
         {data && !sampled && <span className="no-samples">No samples yet</span>}
+        {live && !at && points[last]?.samples > 0 &&
+          shown.map(({ by }) => (
+            <i key={by} className={"live-dot series " + by} style={{ top: top(points[last][by]) }} />
+          ))}
         {at && cursor !== null && (
-          <>
-            <i className="cursor" style={{ left: (100 * cursor) / last + "%" }} />
+          <div className="scrub" style={{ "--x": (100 * cursor) / last + "%" } as CSSProperties}>
+            <i className="ahead" />
+            <i className="cursor" />
             {at.samples > 0 &&
-              series.map(({ by }) => (
-                <i
-                  key={by}
-                  className={"cursor-dot series " + by}
-                  style={{
-                    left: (100 * cursor) / last + "%",
-                    top: 100 * (1 - at[by] / max) + "%",
-                  }}
-                />
+              shown.map(({ by }) => (
+                <i key={by} className={"cursor-dot series " + by} style={{ top: top(at[by]) }} />
               ))}
-          </>
+            <div className={cursor > last / 2 ? "at before" : "at"} aria-hidden>
+              <b>{when(cursor)}</b>
+              {at.samples > 0
+                ? [...shown].reverse().map((s) => (
+                    <span key={s.by} className={"series " + s.by}>
+                      {s.name}
+                      <em>{speed(at[s.by])}</em>
+                    </span>
+                  ))
+                : "No samples"}
+            </div>
+          </div>
         )}
       </div>
       <div className="plot-axis">
-        <span>{data && when(0)}</span>
+        {range === "60" && <span>1 min ago</span>}
+        {data &&
+          range !== "60" &&
+          hours(data).map((t) => (
+            <span key={t.text} className={t.left > 78 ? "mark-at late" : "mark-at"} style={{ left: t.left + "%" }}>{t.text}</span>
+          ))}
         <span>Now</span>
       </div>
     </figure>
