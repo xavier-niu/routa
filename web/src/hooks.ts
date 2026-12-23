@@ -23,6 +23,17 @@ export function useStored(
   return [v, set];
 }
 
+export function useMedia(query: string) {
+  return useSyncExternalStore(
+    (fn) => {
+      const media = matchMedia(query);
+      media.addEventListener("change", fn);
+      return () => media.removeEventListener("change", fn);
+    },
+    () => matchMedia(query).matches,
+  );
+}
+
 // useDebounced follows value after ms of quiet, so typing does not filter
 // hundreds of rows on every key.
 export function useDebounced<T>(value: T, ms = 150): T {

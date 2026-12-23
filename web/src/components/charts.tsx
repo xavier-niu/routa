@@ -12,7 +12,7 @@ import {
 import { useAudit } from "../data";
 import { groupBy, valueOf, type Flow, type Summary } from "../flows";
 import { bytes, clock, count } from "../format";
-import { useNames } from "../hooks";
+import { useMedia, useNames } from "../hooks";
 import { link } from "../route";
 import { DeviceName, RangeAxis } from "./audit";
 import { Segmented } from "./controls";
@@ -475,6 +475,7 @@ export function Rhythm() {
   const [open, toggle] = useState(false);
   // Names go above where there is no room beside the squares.
   const stacked = width < 540;
+  const wide = useMedia("(min-width: 961px)");
   const week = range === "604800", minutes = range === "3600";
   // One line per device: 24 clock hours, 7 days in quarters, or an hour in steps
   // of two minutes.
@@ -502,7 +503,10 @@ export function Rhythm() {
     return { name: d.name, squares };
   });
   const peak = Math.max(1, ...listed.flatMap((d) => [...d.squares.values()].map((s) => s.all)));
-  const shown = open || listed.length <= 6 ? listed : listed.slice(0, 5);
+  // One more than fits is shown rather than folded: the button is as tall.
+  const first = wide ? 10 : 5;
+  const folds = listed.length > first + 1;
+  const shown = open || !folds ? listed : listed.slice(0, first);
   const level = (n: number) => (n ? Math.ceil(4 * Math.sqrt(n / peak)) : 0);
   const time = (t: number) => two(new Date(t).getHours()) + ":" + two(new Date(t).getMinutes());
   const square = (s: Square, style?: CSSProperties) =>
@@ -582,7 +586,7 @@ export function Rhythm() {
           </li>
         </ol>
         <div className="rhythm-foot">
-          {listed.length > 6 && (
+          {folds && (
             <button type="button" className="unfold" aria-expanded={open} onClick={() => toggle(!open)}>
               <ChevronDown size={15} aria-hidden />
               {open ? "Show fewer" : count(listed.length - shown.length, "more device")}
