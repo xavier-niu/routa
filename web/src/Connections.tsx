@@ -136,7 +136,7 @@ export function Connections({
     kept.current = undefined;
     redraw((n) => n + 1);
     inspect("");
-    table.current?.closest("main")?.scrollTo(0, 0);
+    window.scrollTo(0, 0);
   };
 
   if (node.Connections === "off")

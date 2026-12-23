@@ -139,12 +139,13 @@
   * {
     @apply border-border outline-ring/50;
   }
-  html,
-  body,
-  #root {
-    height: 100%;
-    overflow: hidden;
-    overscroll-behavior: none;
+  /* The document scrolls, not a panel in it: only then does Safari on a
+     phone fold its bars away. --bar is what stays on top while it does. */
+  html {
+    --bar: 0px;
+  }
+  main :is(a, button, input) {
+    scroll-margin-top: var(--bar);
   }
   body {
     @apply bg-background font-sans text-foreground antialiased;
@@ -349,13 +350,16 @@
 /* Shell */
 .shell {
   display: flex;
-  height: 100%;
+  min-height: 100dvh;
 }
 .rail {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
+  position: sticky;
+  top: 0;
   width: 224px;
+  height: 100dvh;
   padding: 22px 12px 14px 16px;
   overflow-y: auto;
 }
@@ -375,6 +379,9 @@
   color: var(--ink-2);
   font-size: 12px;
   font-weight: 400;
+}
+.rail > * {
+  flex-shrink: 0;
 }
 .picker {
   width: 100%;
@@ -437,8 +444,6 @@
 main {
   flex: 1;
   min-width: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 .panel {
   min-width: 0;
@@ -1279,7 +1284,7 @@ i.down {
 }
 .grid-table th {
   position: sticky;
-  top: 0;
+  top: var(--bar);
   z-index: 2;
   height: 40px;
   padding: 0 14px 0 0;
@@ -1366,7 +1371,7 @@ i.down {
 }
 .grid-table .time-row {
   position: sticky;
-  top: 40px;
+  top: calc(40px + var(--bar));
   z-index: 1;
 }
 .grid-table .time-row > *,
@@ -1407,7 +1412,7 @@ i.down {
 /* Floats over the free end of the time heading, so nothing moves or hides. */
 .waiting {
   position: sticky;
-  top: 0;
+  top: var(--bar);
   z-index: 3;
   display: grid;
   justify-items: end;
@@ -1480,7 +1485,7 @@ i.down {
 .grouped .group-row {
   --own: var(--soft);
   position: sticky;
-  top: 40px;
+  top: calc(40px + var(--bar));
   z-index: 1;
 }
 .grouped .group-row > * {
@@ -1621,6 +1626,7 @@ i.down {
   top: 26px;
   max-height: calc(100dvh - 52px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px 20px 20px;
   border-radius: 18px;
   background: var(--sheet);
@@ -2068,7 +2074,7 @@ button.tile:disabled {
   .workspace:has(> .agent) {
     display: flex;
     flex-direction: column;
-    height: 100%;
+    height: calc(100dvh - var(--bar));
     padding-bottom: 0;
   }
   .agent {
@@ -2444,7 +2450,19 @@ button.tile:disabled {
     margin: 0;
   }
 }
-@media (max-width: 860px) {
+/* Beside the sidebar, the route would leave no room for the site's name. */
+@media (max-width: 1080px) {
+  .connections .opt-1 {
+    display: none;
+  }
+}
+@media (max-width: 960px) {
+  html {
+    --bar: calc(52px + env(safe-area-inset-top));
+  }
+  html:has(.rail.open) {
+    overflow: hidden;
+  }
   .shell {
     flex-direction: column;
   }
@@ -2453,6 +2471,8 @@ button.tile:disabled {
     inset: 0 auto 0 0;
     z-index: 30;
     width: 276px;
+    height: auto;
+    overscroll-behavior: contain;
     background: var(--paper);
     padding-top: calc(20px + env(safe-area-inset-top));
     padding-bottom: calc(14px + env(safe-area-inset-bottom));
@@ -2475,7 +2495,12 @@ button.tile:disabled {
   }
   .topbar {
     display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 10;
     flex-shrink: 0;
+    height: var(--bar);
+    background: var(--paper);
     align-items: center;
     gap: 4px;
     padding: calc(4px + env(safe-area-inset-top)) 16px 4px 6px;
@@ -2492,7 +2517,6 @@ button.tile:disabled {
     height: 44px;
     border-radius: 10px;
   }
-  .connections .opt-1,
   .grouped .opt-1 {
     display: none;
   }
@@ -2502,7 +2526,7 @@ button.tile:disabled {
 }
 
 /* Fingers need more room than a pointer. */
-@media (max-width: 860px), (pointer: coarse) {
+@media (max-width: 960px), (pointer: coarse) {
   .rail nav a,
   .rail-foot button {
     min-height: 44px;
@@ -2630,7 +2654,7 @@ button.tile:disabled {
     border-bottom: 1px solid var(--rule);
   }
   .grid-table.connections .time-row {
-    top: 0;
+    top: var(--bar);
     padding: 9px 14px;
     border: 0;
     background: var(--band);

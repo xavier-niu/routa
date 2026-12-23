@@ -13,6 +13,8 @@ function enter() {
   entry = history.state.at;
 }
 enter();
+// The pages do this themselves, once their rows are there.
+history.scrollRestoration = "manual";
 // Added on import, so it runs before React draws the new page.
 window.addEventListener("hashchange", enter);
 
@@ -31,14 +33,12 @@ export function usePlaced<T>(name: string, initial: T) {
 // Restores the scroll position on return. Rows may still be loading, so it
 // keeps trying briefly, and gives up as soon as the person moves.
 export function useScrollMemory(
-  pane: RefObject<HTMLElement | null>,
   page: string,
   node?: string,
 ) {
   const last = useRef(node);
   useEffect(() => {
-    const el = pane.current;
-    if (!el) return;
+    const el = document.documentElement;
     const same = last.current === undefined || last.current === node;
     last.current = node;
     const target = (returned && same && recall<number>("scroll")) || 0;
@@ -57,13 +57,13 @@ export function useScrollMemory(
     const save = () => waiting || remember("scroll", el.scrollTop);
     const moves = ["wheel", "touchstart", "pointerdown", "keydown"];
     moves.forEach((m) => window.addEventListener(m, moved, { passive: true }));
-    el.addEventListener("scroll", save, { passive: true });
+    window.addEventListener("scroll", save, { passive: true });
     return () => {
       waiting = false;
       moves.forEach((m) => window.removeEventListener(m, moved));
-      el.removeEventListener("scroll", save);
+      window.removeEventListener("scroll", save);
     };
-  }, [pane, page, node]);
+  }, [page, node]);
 }
 
 // True while the pointer or keyboard is in the list, or it is scrolled down.
@@ -71,12 +71,11 @@ export function useReading(list: RefObject<HTMLElement | null>, on = true) {
   const [reading, set] = useState(false);
   useEffect(() => {
     const el = list.current;
-    const pane = el?.closest("main");
-    if (!el || !pane) return;
+    if (!el) return;
     let over = false;
     let focus = false;
-    const check = () => set(over || focus || pane.scrollTop > 120);
-    const listen = (target: HTMLElement, type: string, fn: (e: Event) => void) => {
+    const check = () => set(over || focus || window.scrollY > 120);
+    const listen = (target: EventTarget, type: string, fn: (e: Event) => void) => {
       const run = (e: Event) => (fn(e), check());
       target.addEventListener(type, run, { passive: true });
       return () => target.removeEventListener(type, run);
@@ -90,7 +89,7 @@ export function useReading(list: RefObject<HTMLElement | null>, on = true) {
         focus = (e.target as HTMLElement).matches(":focus-visible");
       }),
       listen(el, "focusout", () => (focus = false)),
-      listen(pane, "scroll", () => {}),
+      listen(window, "scroll", () => {}),
     ];
     check();
     return () => stop.forEach((fn) => fn());

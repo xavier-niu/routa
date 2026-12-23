@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Bot,
@@ -69,9 +69,8 @@ function App({ session }: { session: Session }) {
   const place = parse(hash);
   const { page } = place;
   const [menu, open] = useState(false);
-  const pane = useRef<HTMLElement>(null);
   const where = page + "/" + (place.key ?? "");
-  useScrollMemory(pane, where, node?.ID);
+  useScrollMemory(where, node?.ID);
   useEffect(() => open(false), [hash]);
   useEffect(() => {
     document.title = (place.key || page) + " · Routa";
@@ -151,7 +150,7 @@ function App({ session }: { session: Session }) {
           onClick={() => open(false)}
         />
       )}
-      <main ref={pane}>
+      <main>
         <div key={where} className="workspace">
           {error && (
             <p role="alert" className="notice">
