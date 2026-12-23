@@ -324,6 +324,15 @@ type filter struct {
 	Port                                         int
 	From, To                                     int64 // when it opened, in milliseconds
 	Least                                        int64 // bytes in both directions
+	Exact                                        bool  // the device as a whole; the site with its subdomains
+	After                                        *cursor
+}
+
+// cursor is the last row of a batch. Unlike an offset it stays in place while
+// new connections come in.
+type cursor struct {
+	started int64
+	id      string
 }
 
 func (f filter) where() (string, []any) {
@@ -341,8 +350,22 @@ func (f filter) where() (string, []any) {
 	add(f.Network != "", "network=?", f.Network)
 	add(f.Port > 0, "destination LIKE ?", "%:"+strconv.Itoa(f.Port))
 	add(f.Least > 0, "up+down>=?", f.Least)
-	add(f.Device != "", "instr(source,?)>0", f.Device)
-	add(f.Site != "", "instr(lower(domain||' '||destination),lower(?))>0", f.Site)
+	if f.Exact {
+		add(f.Device != "", deviceOf("source")+"=?", f.Device)
+		if site := strings.ToLower(strings.TrimSuffix(f.Site, ".")); site != "" {
+			name := "rtrim(lower(domain),'.')"
+			query += " AND (" + name + "=? OR substr(" + name + ",-length(?))=? OR domain='' AND " + deviceOf("destination") + "=?)"
+			args = append(args, site, "."+site, "."+site, site)
+		}
+	} else {
+		add(f.Device != "", "instr(source,?)>0", f.Device)
+		add(f.Site != "", "instr(lower(domain||' '||destination),lower(?))>0", f.Site)
+	}
+	if f.After != nil {
+		// The first half alone lets SQLite start at the right place in the index.
+		query += " AND started<=? AND (started<? OR id>?)"
+		args = append(args, f.After.started, f.After.started, f.After.id)
+	}
 	if f.Group != "" {
 		group, _ := json.Marshal(f.Group) // escaped as in the stored chain
 		query += " AND (instr(chain,?)>0 OR outbound=?)"
@@ -352,19 +375,31 @@ func (f filter) where() (string, []any) {
 	return query, args
 }
 
-func (s *store) connections(ctx context.Context, node string, f filter, state string, offset, limit int) ([]connection, error) {
-	query := `SELECT id,source,destination,domain,network,outbound,rule,app,chain,started,ended,up,down FROM connections WHERE node=?`
-	args := []any{node}
+func inState(state string) string {
 	switch state {
 	case "active":
-		query += " AND ended=0"
+		return " AND ended=0"
 	case "closed":
 		// The plus keeps SQLite on the index ordered by start. By end, it
 		// would sort the whole history to return one page.
-		query += " AND +ended>0"
+		return " AND +ended>0"
 	}
+	return ""
+}
+
+// totals counts everything that matches, beside the writer.
+func (s *store) totals(ctx context.Context, node string, f filter, state string) (count, up, down int64, err error) {
 	where, values := f.where()
-	query += where
+	err = s.reader.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(up),0),coalesce(sum(down),0) FROM connections WHERE node=?"+
+		inState(state)+where, append([]any{node}, values...)...).Scan(&count, &up, &down)
+	return
+}
+
+func (s *store) connections(ctx context.Context, node string, f filter, state string, offset, limit int) ([]connection, error) {
+	query := `SELECT id,source,destination,domain,network,outbound,rule,app,chain,started,ended,up,down FROM connections WHERE node=?`
+	args := []any{node}
+	where, values := f.where()
+	query += inState(state) + where
 	args = append(args, values...)
 	rows, err := s.QueryContext(ctx, query+" ORDER BY started DESC,id LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if err != nil {

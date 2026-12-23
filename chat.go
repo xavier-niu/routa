@@ -279,11 +279,11 @@ func reply(h []provider.Message) (provider.Message, provider.Stop) {
 			msg.Text = fmt.Sprintf("In the last minute, this instance downloaded %.1f MiB and uploaded %.1f MiB.", float64(h.Down)/(1<<20), float64(h.Up)/(1<<20))
 		}
 	case "list_connections":
-		var rows []connection
-		if json.Unmarshal(b, &rows) == nil {
-			msg.Text = fmt.Sprintf("The latest sample includes %d active connections (up to 25).", len(rows))
-			for _, v := range rows[:min(4, len(rows))] {
-				msg.Text += "\n" + v.Domain + " via " + v.Outbound
+		var v batch
+		if json.Unmarshal(b, &v) == nil && v.Matches != nil {
+			msg.Text = fmt.Sprintf("There are %d active connections.", *v.Matches)
+			for _, row := range v.Rows[:min(4, len(v.Rows))] {
+				msg.Text += fmt.Sprintf("\n%v via %v", row[3], row[8])
 			}
 		}
 	case "list_outbounds":

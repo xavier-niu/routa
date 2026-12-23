@@ -215,6 +215,14 @@ role changes. Read access includes `list_instances`, `get_traffic`,
 `list_connections`, `list_outbounds` and `get_logs`. Only admins can opt into
 `select_outbound`, `test_latency` and `close_connection` for a token.
 
+`list_connections` returns connections newest first in batches of up to 500
+(`limit`, 25 by default). Give a range with `last_seconds`, or with `from` and
+`to` in RFC 3339, and narrow it by `device`, `site`, `group`, `outbound`,
+`port`, `network`, `min_bytes`, `state` or any text in `query`. The first batch
+also has the count and bytes of everything that matches. Pass its `next` value
+as `cursor` for the following batch, until there is no `next`. Rows are lists of
+values in the order of `columns`.
+
 Add AI models under **Settings → AI models**: Anthropic, OpenAI, DeepSeek,
 OpenRouter, Qwen, Moonshot, Ollama or any other OpenAI-compatible API with
 tool calling. Each account keeps up to 20 of its own, one of them the default,

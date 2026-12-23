@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -394,5 +395,80 @@ func TestSummaryCoversTheRange(t *testing.T) {
 	}
 	if _, err = s.reader.Exec("DELETE FROM connections"); err == nil {
 		t.Fatal("the reader can write")
+	}
+}
+
+func TestConnectionsInBatches(t *testing.T) {
+	s := database(t, filepath.Join(t.TempDir(), "batch.db"))
+	now := time.UnixMilli(1_790_000_100_000).UTC()
+	// Four a minute at the same moment, so that a batch ends between equals.
+	for i := range 40 {
+		started := now.Add(-time.Duration(i/4) * time.Minute).UnixMilli()
+		domain, source := "www.Example.org", "10.0.0.1:50"
+		if i%4 == 1 {
+			domain, source = "notexample.org", "10.0.0.11:50"
+		} else if i%4 == 2 {
+			domain, source = "", "[fd7a::1]:50"
+		}
+		_, err := s.Exec(`INSERT INTO connections(node,id,started,ended,source,destination,domain,network,outbound,rule,up,down,app,chain)
+ VALUES('a',?,?,?,?,'9.9.9.9:443',?,'tcp','us','r',1,2,'','["us","Proxy"]')`, fmt.Sprintf("id:%02d", i), started, started*int64(min(i, 1)), source, domain)
+		check(t, err)
+	}
+	get := func(in connectionInput) *batch {
+		t.Helper()
+		v, err := s.batch(t.Context(), "a", in, now)
+		check(t, err)
+		return v
+	}
+	seen, batches := map[any]bool{}, 0
+	for in := (connectionInput{LastSeconds: 3600, Limit: 7}); ; batches++ {
+		v := get(in)
+		if first := in.Cursor == ""; first != (v.Matches != nil) || first && (*v.Matches != 40 || *v.Up != 40 || *v.Down != 80) {
+			t.Fatal(v.Matches)
+		}
+		for _, r := range v.Rows {
+			if len(r) != len(v.Columns) || seen[r[11]] {
+				t.Fatal("twice or short", r)
+			}
+			seen[r[11]] = true
+		}
+		if in.Cursor = v.Next; v.Next == "" {
+			break
+		}
+		// One that opens meanwhile does not move the next batch.
+		_, err := s.Exec(`INSERT INTO connections(node,id,started,ended,source,destination,domain,network,outbound,rule,up,down) VALUES('b',?,?,0,'','','','','','',0,0)`, batches, now.UnixMilli())
+		check(t, err)
+	}
+	if len(seen) != 40 || batches != 5 {
+		t.Fatal(len(seen), batches)
+	}
+	minute := func(n int) string { return now.Add(-time.Duration(n) * time.Minute).Format(time.RFC3339) }
+	for i, c := range []struct {
+		in   connectionInput
+		want int64
+	}{
+		{connectionInput{}, 1}, // open now
+		{connectionInput{State: "all"}, 40},
+		{connectionInput{From: minute(3), To: minute(1)}, 8},
+		{connectionInput{LastSeconds: 60}, 8},
+		{connectionInput{State: "all", Device: "10.0.0.1"}, 20},
+		{connectionInput{State: "all", Device: "fd7a::1"}, 10},
+		{connectionInput{State: "all", Site: "example.org"}, 20},
+		{connectionInput{State: "all", Site: "9.9.9.9"}, 10},
+		{connectionInput{State: "all", Query: "example"}, 30},
+		{connectionInput{State: "all", Group: "Proxy", Outbound: "us", Port: 443, Network: "TCP", MinBytes: 3}, 40},
+		{connectionInput{State: "all", MinBytes: 4}, 0},
+	} {
+		if v := get(c.in); *v.Matches != c.want {
+			t.Error(i, *v.Matches, c.want)
+		}
+	}
+	if r := get(connectionInput{}).Rows[0]; r[0] != "2026-09-21T14:15:00Z" || r[1] != "" || r[8] != "Proxy > us" {
+		t.Error(r)
+	}
+	for _, in := range []connectionInput{{Limit: 501}, {Limit: -1}, {From: "yesterday"}, {From: minute(1), To: minute(2)}, {From: minute(1), LastSeconds: 5}, {Cursor: "x"}, {State: "x"}} {
+		if _, err := s.batch(t.Context(), "a", in, now); err == nil {
+			t.Error("accepted", in)
+		}
 	}
 }
