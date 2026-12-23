@@ -601,6 +601,11 @@ main {
 }
 /* Two keys: each shows its own line alone while it is pressed. The width has
    room for the longest values, so nothing moves while the speeds change. */
+/* Held and dragged like a control, so no part of the card is text to select. */
+.panel:has(> .plot) {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 .plot figcaption {
   display: flex;
   gap: 8px;
@@ -678,8 +683,6 @@ main {
   border-radius: 4px;
   cursor: crosshair;
   touch-action: pan-y;
-  user-select: none;
-  -webkit-touch-callout: none;
 }
 .plot-area svg {
   position: absolute;
