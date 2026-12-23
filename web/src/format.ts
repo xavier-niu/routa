@@ -72,5 +72,8 @@ export function clock(ms: number): string {
         time(ms);
 }
 
+// The day, or the time when it was today: for where a line is short.
+export const lately = (ms: number) => clock(ms).split(/ (?=\d+:)|:\d+$/)[0];
+
 export const count = (n: number, one: string, many = one + "s") =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;

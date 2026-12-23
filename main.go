@@ -218,6 +218,14 @@ func (s *server) handler() http.Handler {
 		}
 		send(w, data, err)
 	})
+	route("GET /api/{id}/devices", func(w http.ResponseWriter, r *http.Request, n *node) {
+		if n.cfg.Connections != "record" {
+			send(w, []sighting{}, nil)
+			return
+		}
+		data, err := n.connectionsDB.devices(r.Context(), n.cfg.ID, time.Now())
+		send(w, data, err)
+	})
 	route("GET /api/{id}/activity", func(w http.ResponseWriter, r *http.Request, n *node) {
 		if n.cfg.Connections == "off" {
 			send(w, []activity{}, nil)

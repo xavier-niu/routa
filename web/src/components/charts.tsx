@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useAudit } from "../data";
-import { groupBy, valueOf, type Flow, type Summary } from "../flows";
+import { groupBy, quiet, valueOf, type Flow, type Summary } from "../flows";
 import { bytes, clock, count } from "../format";
 import { useMedia, useNames } from "../hooks";
 import { link } from "../route";
@@ -469,7 +469,7 @@ const dayName = (t: number) =>
 type Square = { start: number; end: number; all: number };
 
 export function Rhythm() {
-  const { flows, to, range, oldest } = useAudit();
+  const { flows, offline, to, range, oldest } = useAudit();
   const { on, note } = useNote();
   const [ref, width] = useWidth<HTMLDivElement>();
   const [open, toggle] = useState(false);
@@ -486,7 +486,10 @@ export function Rhythm() {
         new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + Math.floor(i / 4), (i % 4) * 6).getTime(),
       )
     : Array.from({ length: minutes ? 30 : 24 }, (_, i, n = minutes ? 30 : 24) => (Math.floor(to / step) - n + 1 + i) * step);
-  const devices = groupBy(flows, "device").sort((a, b) => b.flows.length - a.flows.length);
+  const devices = [
+    ...groupBy(flows, "device").sort((a, b) => b.flows.length - a.flows.length),
+    ...offline.map(quiet),
+  ];
   // The busiest few. The others open below them, up to a list that is still quick
   // to read; the rest are on the Devices page.
   const listed = devices.slice(0, 20).map((d) => {

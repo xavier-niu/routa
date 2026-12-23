@@ -1,6 +1,6 @@
 // A flow is one recorded connection with the parts an audit asks about pulled
 // out: which device, which site, which port, and the path it took.
-import type { Connection } from "./api";
+import type { Connection, Known } from "./api";
 
 export type Flow = Connection & {
   device: string;
@@ -50,6 +50,7 @@ export type Summary = {
   up: number;
   down: number;
   last: number;
+  seen: number; // last active, or Infinity while a connection is open
   groups: string[]; // policy groups, busiest first
   peers: number; // distinct devices, or distinct sites when grouping devices
 };
@@ -68,10 +69,23 @@ export function groupBy(flows: Flow[], by: Dimension): Summary[] {
     up: total(list, "Up"),
     down: total(list, "Down"),
     last: Math.max(...list.map((f) => f.Started)),
+    seen: Math.max(...list.map((f) => f.Ended || Infinity)),
     groups: ranked(list.map((f) => valueOf(f, "group"))),
     peers: new Set(list.map((f) => (by === "device" ? f.site : f.device))).size,
   }));
 }
+// A device that is known, but has no connection among those on the page.
+export const quiet = (d: Known): Summary => ({
+  name: d.Address,
+  flows: [],
+  active: 0,
+  up: 0,
+  down: 0,
+  last: d.Last,
+  seen: d.Last,
+  groups: [],
+  peers: 0,
+});
 function ranked(names: string[]) {
   const seen = new Map<string, number>();
   for (const n of names) if (n) seen.set(n, (seen.get(n) ?? 0) + 1);

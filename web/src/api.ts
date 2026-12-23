@@ -58,6 +58,9 @@ export const date = (ms: number) =>
     second: "2-digit",
     hour12: false,
   });
+// When a device was last active, kept longer than its connections.
+export type Known = { Address: string; Last: number };
+
 export function usePoll<T>(path: string, delay = 2000, paused = false) {
   const [value, set] = useState<{ path: string; data?: T; error?: boolean }>({
     path,

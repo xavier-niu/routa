@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	pb "routa/internal/daemon"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -254,4 +255,59 @@ func TestOpenConnectionsComeFirst(t *testing.T) {
 			t.Errorf("offset %d, limit %d: got %q, want %q", x.offset, x.limit, got, x.want)
 		}
 	}
+}
+
+func TestDevicesOutliveTheirConnections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.db")
+	s := database(t, path) // keeps connections for a day
+	now := time.Now()
+	ago := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+	const day = 24 * time.Hour
+	add := func(id, source string, started, ended int64) {
+		t.Helper()
+		_, err := s.Exec("INSERT INTO connections(node,id,started,ended,source) VALUES('home',?,?,?,?)", id, started, ended, source)
+		check(t, err)
+	}
+	want := func(now time.Time, want ...sighting) {
+		t.Helper()
+		got, err := s.devices(t.Context(), "home", now)
+		check(t, err)
+		if !slices.Equal(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+	add("a", "100.64.0.1:5000", ago(29*day), ago(29*day))
+	add("b", "[fd7a::1]:5000", ago(3*day), ago(2*day))
+	add("b2", "[fd7a::1]:5001", ago(9*day), ago(9*day)) // older, seen later
+	add("c", "100.64.0.3:5000", ago(40*day), 0)
+	add("d", "100.64.0.4:5000", ago(40*day), ago(31*day))
+	add("e", "", ago(2*day), ago(2*day))
+	a, b := sighting{"100.64.0.1", ago(29 * day)}, sighting{"fd7a::1", ago(2 * day)}
+	want(now, sighting{"100.64.0.3", now.UnixMilli()}, b, a)
+
+	// History from before devices were remembered.
+	_, err := s.Exec("DROP TRIGGER seen_open; DROP TRIGGER seen_end; DROP TABLE seen; UPDATE connections SET ended=? WHERE id='c'", ago(5*day))
+	check(t, err)
+	check(t, s.Close())
+	s = database(t, path)
+	c := sighting{"100.64.0.3", ago(5 * day)}
+	want(now, b, c, a)
+
+	// The connections expire, the devices stay until their month is over.
+	check(t, s.expire(now))
+	var left int
+	check(t, s.QueryRow("SELECT count(*) FROM connections").Scan(&left))
+	if left != 0 {
+		t.Fatal("connections kept", left)
+	}
+	want(now, b, c, a)
+	want(now.Add(2*day), b, c)
+
+	// A change that ends a connection counts as activity.
+	open := &pb.Connection{Id: "f", CreatedAt: ago(day), Source: "100.64.0.1:6000"}
+	check(t, s.events("home", &pb.ConnectionEvents{Events: []*pb.ConnectionEvent{{Connection: open}}}, now))
+	check(t, s.events("home", &pb.ConnectionEvents{Events: []*pb.ConnectionEvent{{Id: "f", ClosedAt: ago(time.Hour)}}}, now))
+	want(now, sighting{"100.64.0.1", ago(time.Hour)}, b, c)
+	check(t, s.expire(now.Add(40*day)))
+	want(now)
 }

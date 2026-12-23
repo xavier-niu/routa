@@ -43,6 +43,73 @@ func (s *store) retentionOf(node string) time.Duration {
 	return s.retention
 }
 
+// A device stays in the list this long after its last connection, even when
+// the connections themselves are kept for less.
+const deviceMemory = 30 * 24 * time.Hour
+
+// deviceOf is the SQL for the address in "10.0.0.2:443" or "[fd7a::2]:443",
+// split as the dashboard splits it.
+func deviceOf(source string) string {
+	return strings.ReplaceAll(`CASE WHEN $ LIKE '[%]%' THEN substr($,2,instr($,']')-2)
+ WHEN length($)-length(replace($,':',''))=1 THEN substr($,1,instr($,':')-1) ELSE $ END`, "$", source)
+}
+
+// rememberDevices notes when each device was last active. Triggers see every
+// way a connection opens or ends, including a restart and a lost instance. A
+// database from before this starts with what its history still tells.
+func rememberDevices(db *sql.DB) error {
+	var exists bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='seen')").Scan(&exists); err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	const keep = " ON CONFLICT(node,address) DO UPDATE SET last=max(last,excluded.last)"
+	if !exists {
+		if _, err = tx.Exec(`CREATE TABLE seen(node TEXT,address TEXT,last INTEGER,PRIMARY KEY(node,address)) WITHOUT ROWID;
+ INSERT INTO seen SELECT node,` + deviceOf("source") + `,max(started,ended) FROM connections WHERE source<>''` + keep); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(`CREATE TRIGGER IF NOT EXISTS seen_open AFTER INSERT ON connections WHEN NEW.source<>'' BEGIN
+  INSERT INTO seen VALUES(NEW.node,` + deviceOf("NEW.source") + `,max(NEW.started,NEW.ended))` + keep + `; END;
+ CREATE TRIGGER IF NOT EXISTS seen_end AFTER UPDATE OF ended ON connections WHEN NEW.ended>0 AND NEW.source<>'' BEGIN
+  INSERT INTO seen VALUES(NEW.node,` + deviceOf("NEW.source") + `,NEW.ended)` + keep + `; END`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type sighting struct {
+	Address string
+	Last    int64
+}
+
+// devices lists the most recently active first. One with an open connection is
+// active now.
+func (s *store) devices(ctx context.Context, node string, now time.Time) ([]sighting, error) {
+	rows, err := s.QueryContext(ctx, `SELECT address,max(last) FROM (
+ SELECT address,last FROM seen WHERE node=?1 AND last>=?2 UNION ALL
+ SELECT DISTINCT `+deviceOf("source")+`,?3 FROM connections INDEXED BY active WHERE node=?1 AND ended=0 AND source<>'')
+ GROUP BY address ORDER BY 2 DESC,1 LIMIT 1000`, node, now.Add(-deviceMemory).UnixMilli(), now.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []sighting{}
+	for rows.Next() {
+		var d sighting
+		if err = rows.Scan(&d.Address, &d.Last); err != nil {
+			return nil, err
+		}
+		result = append(result, d)
+	}
+	return result, rows.Err()
+}
+
 func openStore(path string, retention time.Duration) (*store, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -79,6 +146,9 @@ func openStore(path string, retention time.Duration) (*store, error) {
 			_, err = db.Exec("ALTER TABLE connections ADD COLUMN " + column + " TEXT NOT NULL DEFAULT ''")
 		}
 	}
+	if err == nil {
+		err = rememberDevices(db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -114,6 +184,9 @@ func (s *store) recordedNodes() ([]string, error) {
 // deletes in batches because all other queries wait for the same connection.
 func (s *store) expire(now time.Time) error {
 	const batch = 10000
+	if _, err := s.Exec("DELETE FROM seen WHERE last<?", now.Add(-deviceMemory).UnixMilli()); err != nil {
+		return err
+	}
 	nodes, err := s.recordedNodes()
 	if err != nil {
 		return err

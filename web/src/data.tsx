@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { usePoll, type Connection, type NodeInfo } from "./api";
+import { usePoll, type Connection, type Known, type NodeInfo } from "./api";
 import { splitAddress, toFlow, type Flow } from "./flows";
 
 export const rowLimit = 5000;
@@ -22,6 +22,7 @@ export const ranges = [
 type Audit = {
   node: NodeInfo;
   flows: Flow[];
+  offline: Known[]; // devices without a connection in flows, most recent first
   active: Set<string>; // devices with a connection in the last 15 minutes
   ready: boolean;
   error: boolean;
@@ -74,6 +75,11 @@ export function AuditProvider({
     node.Connections === "record" ? 10_000 : 3000,
     node.Connections === "off",
   );
+  const { data: known } = usePoll<Known[]>(
+    node.ID + "/devices",
+    60_000,
+    node.Connections !== "record",
+  );
   const seen = useMemo(() => {
     const to = Date.now();
     const from = to - Number(range) * 1000;
@@ -94,7 +100,14 @@ export function AuditProvider({
       oldest: all.length >= rowLimit && last > from ? last : undefined,
     };
   }, [data, range]);
+  // Not before the connections are there: until then every device seems offline.
+  const offline = useMemo(() => {
+    if (!data || !known) return [];
+    const here = new Set(seen.flows.map((f) => f.device));
+    return known.filter((d) => !here.has(d.Address));
+  }, [data, known, seen]);
   const value = {
+    offline,
     node,
     range,
     setRange,

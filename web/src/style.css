@@ -1606,7 +1606,7 @@ i.down {
   overflow-wrap: anywhere;
   font-weight: 500;
 }
-.breakdown .name .cover .sub {
+.breakdown .name .cover .sub:not(.ago) {
   margin-left: 6px;
 }
 /* A group's own totals. They stay in view while its sites scroll past. */
@@ -1697,6 +1697,13 @@ i.down {
 .grid-table .more-row td {
   padding-block: 12px;
   border: 0;
+}
+.breakdown .offline .num {
+  color: var(--ink-2);
+}
+/* Where the column with it is hidden. */
+.breakdown .ago {
+  display: none;
 }
 .breakdown .lane {
   width: 36%;
@@ -2541,6 +2548,11 @@ button.tile:disabled {
 @media (max-width: 1240px) {
   .opt-2 {
     display: none;
+  }
+  .breakdown .ago {
+    display: block;
+    font-size: 12.5px;
+    white-space: nowrap;
   }
   .with-inspector {
     display: block;

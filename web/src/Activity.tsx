@@ -7,9 +7,10 @@ import { DeviceMark, deviceIcons, GroupTag, SiteMark } from "./components/marks"
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip";
+import type { Known } from "./api";
 import { useAudit } from "./data";
-import { groupBy, total, valueOf, type Dimension, type Flow, type Summary } from "./flows";
-import { bytes, clock, count } from "./format";
+import { groupBy, quiet, total, valueOf, type Dimension, type Flow, type Summary } from "./flows";
+import { bytes, clock, count, lately } from "./format";
 import { ErrorText } from "./components/ErrorText";
 import { saveDevice, useDeviceIcon, useNames } from "./hooks";
 import { recall, remember, usePlaced, useReading } from "./reading";
@@ -71,7 +72,7 @@ function List({ kind, place }: { kind: Kind; place: Place }) {
   const view = place.params.get("view");
   const within =
     kind === "Sites" && (view === "group" || view === "rule") ? view : undefined;
-  const { flows } = useAudit();
+  const { flows, offline } = useAudit();
   const [query, search] = usePlaced("query", "");
   const names = useNames();
   const q = query.trim().toLowerCase();
@@ -82,6 +83,12 @@ function List({ kind, place }: { kind: Kind; place: Place }) {
       within ? valueOf(f, within) : "",
     ].some((text) => text?.toLowerCase().includes(q)),
   );
+  const others =
+    by === "device"
+      ? offline.filter((d) =>
+          [d.Address, names[d.Address]].some((text) => text?.toLowerCase().includes(q)),
+        )
+      : [];
   return (
     <>
       <header className="page-head">
@@ -89,7 +96,7 @@ function List({ kind, place }: { kind: Kind; place: Place }) {
         <RangePicker />
       </header>
       <Coverage />
-      {flows.length ? (
+      {flows.length || (by === "device" && offline.length) ? (
         <>
           <div className="toolbar">
             <SearchBox
@@ -119,10 +126,11 @@ function List({ kind, place }: { kind: Kind; place: Place }) {
             key={within}
             flows={matches}
             by={by}
+            offline={others}
             within={within}
             to={(name) => link(kind, { key: name })}
           />
-          {!matches.length && <Empty>No {kind.toLowerCase()} match</Empty>}
+          {!matches.length && !others.length && <Empty>No {kind.toLowerCase()} match</Empty>}
         </>
       ) : (
         <NoConnections />
@@ -178,6 +186,7 @@ function Groups({ names }: { names: string[] }) {
 // site handled by two groups appears in both.
 function Breakdown({
   flows,
+  offline = [],
   by,
   within,
   to,
@@ -185,6 +194,7 @@ function Breakdown({
   first = 50,
 }: {
   flows: Flow[];
+  offline?: Known[]; // listed after the devices in flows
   by: Dimension;
   within?: "group" | "rule";
   to: (name: string) => string;
@@ -193,7 +203,9 @@ function Breakdown({
 }) {
   const [sort, toggle] = useSort(columns, "up", by);
   const [limits, more] = usePlaced<Record<string, number>>("limits" + by, {});
-  const value = columns[sort.by];
+  // Devices tell when each was last active, the others when one last opened.
+  const seen = by === "device";
+  const value = seen && sort.by === "last" ? (r: Summary) => r.seen : columns[sort.by];
   // Totals keep changing. While someone reads the list its order does not, and
   // a name that turns up meanwhile goes last.
   const table = useRef<HTMLDivElement>(null);
@@ -206,10 +218,17 @@ function Breakdown({
   if (ranks.current.order !== order) ranks.current = { order, of: new Map() };
   const summarize = (list: Flow[], key: Dimension, section = "") => {
     const rank = reading ? ranks.current.of.get(key + section) : undefined;
-    const rows = groupBy(list, key).sort((a, b) => {
+    const all = groupBy(list, key);
+    if (key === "device") all.push(...offline.map(quiet));
+    const rows = all.sort((a, b) => {
       const i = rank?.get(a.name) ?? Infinity,
         j = rank?.get(b.name) ?? Infinity;
       if (i !== j) return i - j;
+      if (sort.by !== "name" && sort.by !== "last") {
+        // Nothing to compare: these stay below, the most recent first.
+        const none = +!a.flows.length - +!b.flows.length;
+        if (none || !a.flows.length) return none || b.seen - a.seen;
+      }
       const x = value(a),
         y = value(b);
       return (x < y ? -1 : x > y ? 1 : 0) * (sort.down ? -1 : 1);
@@ -222,7 +241,16 @@ function Breakdown({
   const head = { sort, toggle };
   const num = (id: keyof typeof columns) => (sort.by === id ? "num by" : "num");
   const sites = by === "site";
-  const cells = (r: Summary) => (
+  const cells = (r: Summary) => !r.flows.length ? (
+    <>
+      <td className="lane" />
+      <td className="num opt-1">–</td>
+      {peers && <td className="num opt-2">–</td>}
+      <td className="num">–</td>
+      <td className="num">–</td>
+      <td className={num("last") + " opt-2"}>{clock(r.seen)}</td>
+    </>
+  ) : (
     <>
       <td className="lane"><Lane flows={r.flows} /></td>
       {sites && within !== "group" && (
@@ -232,7 +260,9 @@ function Breakdown({
       {!sites && peers && <td className={num("peers") + " opt-2"}>{r.peers.toLocaleString()}</td>}
       <td className={num("up")}>{bytes(r.up)}</td>
       <td className={num("down")}>{bytes(r.down)}</td>
-      <td className={num("last") + " opt-2"}>{clock(r.last)}</td>
+      <td className={num("last") + " opt-2"}>
+        {!seen ? clock(r.last) : r.active ? "Now" : clock(r.seen)}
+      </td>
     </>
   );
   return (
@@ -255,7 +285,9 @@ function Breakdown({
             )}
             <SortHead id="up" className="num" {...head}>TX</SortHead>
             <SortHead id="down" className="num" {...head}>RX</SortHead>
-            <SortHead id="last" className="num opt-2" {...head}>Last opened</SortHead>
+            <SortHead id="last" className="num opt-2" {...head}>
+              {seen ? "Last active" : "Last opened"}
+            </SortHead>
           </tr>
         </thead>
         {sections.map((section) => {
@@ -286,7 +318,7 @@ function Breakdown({
                 </tr>
               )}
               {rows.slice(0, limit).map((r) => (
-                <tr key={r.name} className={left === id + "/" + r.name ? "left" : undefined}>
+                <tr key={r.name} className={(left === id + "/" + r.name ? "left" : "") + (r.flows.length ? "" : " offline")}>
                   <td className="name">
                     <div className="entity">
                     {mark(by, r.name)}
@@ -296,6 +328,7 @@ function Breakdown({
                       onClick={() => remember("left" + by, id + "/" + r.name)}
                     >
                       {label(by, r.name)}
+                      {!r.flows.length && <span className="sub ago">Last active {lately(r.seen)}</span>}
                     </a>
                     </div>
                   </td>
@@ -324,9 +357,10 @@ function Breakdown({
 
 function Profile({ kind, name }: { kind: Kind; name: string }) {
   const by = dimension[kind];
-  const { flows: all } = useAudit();
+  const { flows: all, offline } = useAudit();
   const flows = all.filter((f) => f[by] === name);
   const others = (["device", "site", "route"] as const).filter((d) => d !== by);
+  const away = by === "device" && offline.find((d) => d.Address === name);
   const here = (extra: Record<string, string> = {}) =>
     link("Connections", { params: { [by]: name, ...extra } });
   return (
@@ -349,6 +383,7 @@ function Profile({ kind, name }: { kind: Kind; name: string }) {
               {flows.filter((f) => !f.Ended).length} open now
             </p>
           )}
+          {away && <p className="sub">Last active {clock(away.Last)}</p>}
         </div>
         <RangePicker />
       </header>

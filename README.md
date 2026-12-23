@@ -186,6 +186,8 @@ returns up to 5,000 matches, open ones first. Filters are part of the address, s
 share a link.
 
 Devices and Sites group the same connections and show when each was active.
+Devices without a connection in the chosen range are listed below the others,
+until they have been inactive for 30 days.
 Open one to see what it talked to. Sites shows the policy group each one
 used, and can also be listed under the policy group or the rule that handled
 them. A site handled by two groups appears in
@@ -251,7 +253,9 @@ global `retention_days` in `config.json`, which accepts 1–3650 and defaults to
 30. An instance in that file can set `retention_days` too. Expired traffic and
 closed connections are deleted at startup, hourly, and right after you save a
 shorter period.
-Active connections remain until closed. SQLite reuses freed pages, so the
+Active connections remain until closed. A device stays listed for 30 days
+after it was last active, with its address and that time, even when its
+connections are kept for less. SQLite reuses freed pages, so the
 database file may stay at its high-water size. **Settings → Data** shows the
 size on disk, including the write-ahead log. Use one writer process and
 a local volume. To back up the database, stop the service first or use the
