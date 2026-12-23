@@ -96,9 +96,24 @@ export function DeviceMark({ ip }: { ip: string }) {
 
 export const GroupTag = ({ name }: { name: string }) => (
   <span className={"tag " + groupHue(name)} title={name}>
-    <i />
     <span className="truncate">{name}</span>
   </span>
+);
+
+// A color for each kind of thing a rule can look for. The rest stay gray.
+const kindHues: Record<string, string> = {
+  "rule set": "green",
+  geosite: "cyan",
+  geoip: "plum",
+  domain: "domain",
+  suffix: "hue-0",
+  keyword: "hue-2",
+  pattern: "hue-4",
+  "IP range": "hue-1",
+  "source range": "hue-5",
+};
+const Kind = ({ name }: { name: string }) => (
+  <span className={"kind " + (kindHues[name.split(" or ")[0]] ?? "")}>{name}</span>
 );
 
 const Action = ({ name }: { name: string }) => (
@@ -114,7 +129,7 @@ export function RuleName({ rule }: { rule: string }) {
     <span className="rule" title={rule || "No rule matched"}>
       <span className="truncate">{name.slice(0, name.length - more.length)}</span>
       {more && <span className="more-values">{more}</span>}
-      {kind && <span className="kind">{kind}</span>}
+      {kind && <Kind name={kind} />}
       {action && <Action name={action} />}
     </span>
   );
@@ -136,7 +151,7 @@ export function RuleText({ rule }: { rule: string }) {
             <p key={i + "/" + k}>
               {i > 0 && k === 0 && <span className="sub">{join} </span>}
               {part.not && <span className="sub">not </span>}
-              {name} {kind && <span className="kind">{kind}</span>}
+              {name} {kind && <Kind name={kind} />}
             </p>
           );
         }),
@@ -147,18 +162,15 @@ export function RuleText({ rule }: { rule: string }) {
   );
 }
 
-// The group that chose the route, then where it left the network.
-export function Route({ path }: { path: string[] }) {
+// Where it left the network, then the group that chose it, or with "all" every
+// group on the way.
+export function Route({ path, all }: { path: string[]; all?: boolean }) {
   if (!path.length) return <span className="sub">Unknown</span>;
-  const last = path[path.length - 1];
+  const groups = path.slice(0, all ? -1 : Math.min(1, path.length - 1));
   return (
     <span className="route" title={path.join(" → ")}>
-      <GroupTag name={path[0]} />
-      {path.length > 1 && (
-        <>
-          <span className="truncate">{last}</span>
-        </>
-      )}
+      <span className="truncate">{path[path.length - 1]}</span>
+      {groups.map((g) => <GroupTag key={g} name={g} />)}
     </span>
   );
 }

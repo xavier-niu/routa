@@ -1,10 +1,9 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AppWindow,
   ArrowUp,
   Check,
   ChevronDown,
-  ChevronRight,
   Copy,
   ListFilter,
   Pause,
@@ -710,20 +709,7 @@ function Inspector({
           <i className="mark"><Split size={14} aria-hidden /></i>
           <span>Route</span>
           <a className="path" href={only("route", f.Outbound)}>
-            {f.path.length ? (
-              f.path.map((p, i) => (
-                <Fragment key={p}>
-                  {i > 0 && <ChevronRight size={13} aria-hidden />}
-                  {i === 0 ? (
-                    <GroupTag name={p} />
-                  ) : (
-                    <span>{p}</span>
-                  )}
-                </Fragment>
-              ))
-            ) : (
-              "Unknown"
-            )}
+            <Route path={f.path} all />
           </a>
         </li>
         <li>
