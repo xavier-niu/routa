@@ -186,31 +186,42 @@ func (s *server) handler() http.Handler {
 			fn(w, r, n)
 		})
 	}
-	buckets := func(r *http.Request) (seconds, step int64) {
-		seconds, _ = strconv.ParseInt(r.URL.Query().Get("seconds"), 10, 64)
-		switch seconds {
-		case 60, 900, 3600, 86400, 604800:
-		default:
+	// A range is the last seconds, or from one time to another in Unix seconds.
+	// It ends with the time returned, which is never in the future.
+	span := func(r *http.Request, now time.Time) (end time.Time, seconds int64) {
+		number := func(name string) int64 {
+			v, _ := strconv.ParseInt(r.URL.Query().Get(name), 10, 64)
+			return v
+		}
+		const longest = 366 * 86400
+		if from, to := number("from"), min(number("to"), now.Unix()+1); from > 0 && to > from {
+			return time.Unix(to-1, 999_000_000), min(to-from, longest)
+		}
+		seconds = number("seconds")
+		if seconds < 60 {
 			seconds = 60
 		}
-		step, _ = strconv.ParseInt(r.URL.Query().Get("step"), 10, 64)
-		if step < 1 || seconds/step > 400 || seconds/step < 10 {
-			step = seconds / 60
+		return now, min(seconds, longest)
+	}
+	step := func(r *http.Request, seconds int64) int64 {
+		step, _ := strconv.ParseInt(r.URL.Query().Get("step"), 10, 64)
+		if step < 1 || seconds/step > 400 {
+			step = max(1, seconds/60)
 		}
-		return seconds, step
+		return step
 	}
 	route("GET /api/{id}/openings", func(w http.ResponseWriter, r *http.Request, n *node) {
 		if n.cfg.Connections != "record" {
 			send(w, openings{Points: []int64{}}, nil)
 			return
 		}
-		seconds, step := buckets(r)
-		data, err := n.connectionsDB.openings(r.Context(), n.cfg.ID, time.Now(), seconds, step)
+		end, seconds := span(r, time.Now())
+		data, err := n.connectionsDB.openings(r.Context(), n.cfg.ID, end, seconds, step(r, seconds))
 		send(w, data, err)
 	})
 	route("GET /api/{id}/history", func(w http.ResponseWriter, r *http.Request, n *node) {
-		seconds, step := buckets(r)
-		data, err := n.trafficDB.history(r.Context(), n.cfg.ID, time.Now().Add(-time.Second), seconds, step)
+		end, seconds := span(r, time.Now().Add(-time.Second))
+		data, err := n.trafficDB.history(r.Context(), n.cfg.ID, end, seconds, step(r, seconds))
 		send(w, data, err)
 	})
 	route("GET /api/{id}/connections", func(w http.ResponseWriter, r *http.Request, n *node) {
@@ -252,15 +263,12 @@ func (s *server) handler() http.Handler {
 		send(w, data, err)
 	})
 	route("GET /api/{id}/summary", func(w http.ResponseWriter, r *http.Request, n *node) {
-		seconds, _ := strconv.ParseInt(r.URL.Query().Get("seconds"), 10, 64)
-		if summarySteps[seconds] == nil {
-			seconds = 86400
-		}
 		if n.cfg.Connections == "off" {
 			send(w, overview{Rows: []summaryRow{}}, nil)
 			return
 		}
-		data, err := n.connectionsDB.summarize(r.Context(), n.cfg.ID, time.Now(), seconds, 100000)
+		end, seconds := span(r, time.Now())
+		data, err := n.connectionsDB.summarize(r.Context(), n.cfg.ID, end, seconds, 100000)
 		sendCompressed(w, r, data, err)
 	})
 	route("GET /api/{id}/devices", func(w http.ResponseWriter, r *http.Request, n *node) {

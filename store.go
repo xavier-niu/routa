@@ -135,6 +135,7 @@ func openStore(path string, retention time.Duration) (*store, error) {
  CREATE INDEX IF NOT EXISTS recent ON connections(node,started DESC,id);
  DROP INDEX IF EXISTS expiry;
  CREATE INDEX IF NOT EXISTS node_expiry ON connections(node,ended);
+ CREATE INDEX IF NOT EXISTS long ON connections(node,ended) WHERE ended-started>3600000;
  CREATE INDEX IF NOT EXISTS active ON connections(node,started DESC,id) WHERE ended=0;
  UPDATE connections SET ended=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended=0;
  `)
@@ -154,9 +155,10 @@ func openStore(path string, retention time.Duration) (*store, error) {
 	// A database in memory belongs to its one connection.
 	s.reader = db
 	if err == nil && path != ":memory:" {
-		if s.reader, err = sql.Open("sqlite", path); err == nil {
-			s.reader.SetMaxOpenConns(1)
-			_, err = s.reader.Exec("PRAGMA busy_timeout=5000; PRAGMA query_only=1")
+		// More than one, so that a long range does not hold up the other charts.
+		if s.reader, err = sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)"); err == nil {
+			s.reader.SetMaxOpenConns(3)
+			err = s.reader.Ping()
 		}
 	}
 	if err != nil {
@@ -470,7 +472,7 @@ func (s *store) history(ctx context.Context, node string, now time.Time, seconds
 	first := now.Unix() - seconds + 1
 	h := history{Start: first - first%width, Width: width}
 	h.Points = make([]point, (now.Unix()-h.Start)/width+1)
-	rows, err := s.QueryContext(ctx, `SELECT (second-?)/? AS bucket,sum(up),sum(down),count(*)
+	rows, err := s.reader.QueryContext(ctx, `SELECT (second-?)/? AS bucket,sum(up),sum(down),count(*)
  FROM traffic WHERE node=? AND second BETWEEN ? AND ? GROUP BY bucket`, h.Start, h.Width, node, first, now.Unix())
 	if err != nil {
 		return h, err
@@ -492,13 +494,13 @@ func (s *store) history(ctx context.Context, node string, now time.Time, seconds
 // openings counts the connections opened in each bucket of a range, with the
 // same buckets as history.
 type openings struct {
-	Points                   []int64
-	Total, Start, Width, End int64
+	Points                         []int64
+	Total, Start, Width, From, End int64
 }
 
 func (s *store) openings(ctx context.Context, node string, now time.Time, seconds, width int64) (openings, error) {
 	first := now.Unix() - seconds + 1
-	v := openings{Start: first - first%width, Width: width, End: now.Unix()}
+	v := openings{Start: first - first%width, Width: width, From: first, End: now.Unix()}
 	v.Points = make([]int64, (now.Unix()-v.Start)/width+1)
 	// Beside the writer: a busy week has a lot to count.
 	rows, err := s.reader.QueryContext(ctx, `SELECT (started/1000-?)/? AS bucket,count(*)

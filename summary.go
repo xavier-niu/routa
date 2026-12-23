@@ -28,12 +28,15 @@ type overview struct {
 // open, then how many there were with their bytes sent and received.
 type summaryRow [9]int64
 
-// The ranges the dashboard offers in seconds, each with how much time a row may
-// cover. The second is for when there are too many with the first.
-var summarySteps = map[int64][]int64{
-	3600:   {10_000, 60_000},
-	86400:  {5 * 60_000, 15 * 60_000},
-	604800: {30 * 60_000, 60 * 60_000},
+// summarySteps is how much time a row may cover in a range of this length. The
+// second is for when there are too many with the first.
+func summarySteps(seconds int64) (fine, coarse int64) {
+	steps := []int64{10, 60, 5 * 60, 15 * 60, 30 * 60, 3600, 3 * 3600}
+	i := 0
+	for i < len(steps)-2 && steps[i] < seconds/360 {
+		i++
+	}
+	return steps[i] * 1000, steps[i+1] * 1000
 }
 
 func place(list *[]string, at map[string]int64, text string) int64 {
@@ -48,23 +51,26 @@ func place(list *[]string, at map[string]int64, text string) int64 {
 
 func trimAddress(address string) string { return strings.Trim(hostOnly(address), "[]") }
 
-// summarize covers what was open at any time in the last seconds. It reads
-// beside the writer, so that a long history does not hold up recording.
+// summarize covers what was open at any time in the seconds that end with now.
+// It reads beside the writer, so that a long history does not hold up recording.
 func (s *store) summarize(ctx context.Context, node string, now time.Time, seconds int64, limit int) (*overview, error) {
-	steps := summarySteps[seconds]
+	fine, coarse := summarySteps(seconds)
 	// From the start of a step: what leaves the range then leaves by whole rows.
-	last := steps[len(steps)-1]
-	from := (now.UnixMilli() - seconds*1000) / last * last
+	from, to := (now.UnixMilli()-seconds*1000)/coarse*coarse, now.UnixMilli()
 	v := &overview{From: from, Devices: []string{}, Sites: []string{}, Rules: []string{}, Paths: [][]string{}, Rows: []summaryRow{},
 		devices: map[string]int64{}, sites: map[string]int64{}, rules: map[string]int64{}, paths: map[[2]string]int64{}}
 	const fields = "SELECT source,destination,domain,outbound,rule,chain,started,ended,up,down FROM connections "
-	rows, err := s.reader.QueryContext(ctx, fields+"WHERE node=?1 AND ended>=?2 UNION ALL "+
-		fields+"INDEXED BY active WHERE node=?1 AND ended=0", node, from)
+	// Most started in the range or up to an hour before it. The few that are
+	// older are in an index of the long ones, or still open. So a short range
+	// is quick to read however long ago it was.
+	rows, err := s.reader.QueryContext(ctx, fields+"INDEXED BY recent WHERE node=?1 AND started>=?2-3600000 AND started<=?3 AND (ended>=?2 OR ended=0) UNION ALL "+
+		fields+"INDEXED BY long WHERE node=?1 AND ended>=?2 AND ended-started>3600000 AND started<?2-3600000 UNION ALL "+
+		fields+"INDEXED BY active WHERE node=?1 AND ended=0 AND started<?2-3600000", node, from, to)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	merge := newMerger(steps[0])
+	merge := newMerger(fine)
 	for rows.Next() {
 		var source, destination, domain, outbound, rule, chain string
 		var started, ended, up, down int64
@@ -98,8 +104,9 @@ func (s *store) summarize(ctx context.Context, node string, now time.Time, secon
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	for _, step := range steps[1:] {
-		if len(merge.rows) <= limit {
+	// Beyond that only in a long range, where a day is still little.
+	for _, step := range []int64{coarse, 6 * 3600_000, 86400_000} {
+		if len(merge.rows) <= limit || step > max(coarse, seconds*1000/24) {
 			break
 		}
 		wider := newMerger(step)

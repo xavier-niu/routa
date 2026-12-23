@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -558,5 +559,27 @@ func TestAgentStream(t *testing.T) {
 	turns = saved()
 	if len(turns) != 3 || !strings.HasPrefix(turns[1].Answer, "East") || !strings.HasSuffix(turns[1].Answer, "Stopped.") || turns[2].Answer != "East is up" {
 		t.Fatal(turns)
+	}
+}
+
+func TestRangeOfRequest(t *testing.T) {
+	_, b := app(t, true, "password-for-tests")
+	b.call("POST", "/api/login", adminLogin, 200)
+	b.call("POST", "/api/manage", `{"id":"tokyo","name":"Tokyo","address":"127.0.0.1:1","tls":true,"secret":"testing","connections":"record"}`, 200)
+	now := time.Now().Unix()
+	for query, want := range map[string][2]int64{ // seconds covered, points
+		"seconds=3600&step=60":                                 {3600, 61},
+		"seconds=21600&step=300":                               {21600, 73},
+		fmt.Sprintf("from=%d&to=%d&step=60", 1000*60, 1010*60): {600, 10},
+		fmt.Sprintf("from=%d&to=%d&step=60", now-600, now+600): {601, 11},
+		"seconds=5":    {60, 60},
+		"from=9&to=3":  {60, 60},
+		"seconds=junk": {60, 60},
+	} {
+		var v openings
+		check(t, json.Unmarshal([]byte(b.call("GET", "/api/tokyo/openings?"+query, "", 200)), &v))
+		if v.End-v.From+1 != want[0] && v.End-v.From+1 != want[0]+1 || int64(len(v.Points)) < want[1]-1 || int64(len(v.Points)) > want[1]+1 {
+			t.Error(query, v.End-v.From+1, len(v.Points), want)
+		}
 	}
 }

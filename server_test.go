@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	pb "routa/internal/daemon"
@@ -514,5 +515,48 @@ func TestOpenings(t *testing.T) {
 	check(t, err)
 	if h.Start != v.Start || len(h.Points) != len(v.Points) {
 		t.Fatal("the two charts do not line up")
+	}
+}
+
+func TestSummarizeAnyWindow(t *testing.T) {
+	s := database(t, filepath.Join(t.TempDir(), "window.db"))
+	now := int64(1_790_000_000_000)
+	random := rand.New(rand.NewPCG(1, 2))
+	type life struct{ started, ended int64 }
+	var all []life
+	tx, err := s.Begin()
+	check(t, err)
+	for i := range 3000 {
+		l := life{started: now - random.Int64N(5*86400_000)}
+		switch i % 10 {
+		case 0: // still open
+		case 1: // for hours
+			l.ended = l.started + random.Int64N(20*3600_000)
+		default:
+			l.ended = l.started + random.Int64N(60_000)
+		}
+		all = append(all, l)
+		_, err := tx.Exec(`INSERT INTO connections(node,id,started,ended,source,destination,domain,network,outbound,rule,up,down) VALUES('a',?,?,?,?,'','x','','','',1,0)`, i, l.started, l.ended, fmt.Sprint("10.0.0.", i%200, ":1"))
+		check(t, err)
+	}
+	check(t, tx.Commit())
+	for _, seconds := range []int64{60, 900, 3600, 6 * 3600, 86400, 30 * 86400} {
+		for range 5 {
+			end := now - random.Int64N(4*86400_000)
+			v, err := s.summarize(t.Context(), "a", time.UnixMilli(end), seconds, 100_000)
+			check(t, err)
+			var want, got int64
+			for _, l := range all {
+				if l.started <= end && (l.ended == 0 || l.ended >= v.From) {
+					want++
+				}
+			}
+			for _, r := range v.Rows {
+				got += r[6]
+			}
+			if got != want || v.From > end-seconds*1000 {
+				t.Fatal(seconds, got, want)
+			}
+		}
 	}
 }
