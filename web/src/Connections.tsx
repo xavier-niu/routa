@@ -67,8 +67,8 @@ type Capture = { at: number; rows: Connection[] };
 const widths: Record<Column, number> = {
   site: 250,
   device: 142,
-  rule: 176,
-  route: 190,
+  rule: 188,
+  route: 178,
   up: 84,
   down: 84,
   time: 84,

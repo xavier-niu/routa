@@ -108,12 +108,13 @@ const Action = ({ name }: { name: string }) => (
 // another action is named.
 export function RuleName({ rule }: { rule: string }) {
   const { name, kind, action } = brief(rule);
+  // How many more there are stays, however long the first one is.
+  const more = name.match(/ \+\d+…?$/)?.[0] ?? "";
   return (
     <span className="rule" title={rule || "No rule matched"}>
-      <span className="truncate">
-        {name}
-        {kind && <span className="sub"> {kind}</span>}
-      </span>
+      <span className="truncate">{name.slice(0, name.length - more.length)}</span>
+      {more && <span className="more-values">{more}</span>}
+      {kind && <span className="kind">{kind}</span>}
       {action && <Action name={action} />}
     </span>
   );
@@ -135,7 +136,7 @@ export function RuleText({ rule }: { rule: string }) {
             <p key={i + "/" + k}>
               {i > 0 && k === 0 && <span className="sub">{join} </span>}
               {part.not && <span className="sub">not </span>}
-              {name} {kind && <span className="sub">{kind}</span>}
+              {name} {kind && <span className="kind">{kind}</span>}
             </p>
           );
         }),

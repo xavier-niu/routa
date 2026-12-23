@@ -73,7 +73,7 @@ export function readRule(text: string): Rule | undefined {
 
 const names: Record<string, string> = {
   rule_set: "rule set",
-  domain_suffix: "domain suffix",
+  domain_suffix: "suffix",
   domain_keyword: "keyword",
   domain_regex: "pattern",
   ip_cidr: "IP range",
