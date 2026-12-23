@@ -234,6 +234,18 @@ func (s *server) handler() http.Handler {
 		}
 		send(w, data, err)
 	})
+	route("GET /api/{id}/summary", func(w http.ResponseWriter, r *http.Request, n *node) {
+		seconds, _ := strconv.ParseInt(r.URL.Query().Get("seconds"), 10, 64)
+		if summarySteps[seconds] == nil {
+			seconds = 86400
+		}
+		if n.cfg.Connections == "off" {
+			send(w, overview{Rows: []summaryRow{}}, nil)
+			return
+		}
+		data, err := n.connectionsDB.summarize(r.Context(), n.cfg.ID, time.Now(), seconds, 100000)
+		sendCompressed(w, r, data, err)
+	})
 	route("GET /api/{id}/devices", func(w http.ResponseWriter, r *http.Request, n *node) {
 		if n.cfg.Connections != "record" {
 			send(w, []sighting{}, nil)

@@ -348,3 +348,51 @@ func TestConnectionFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestSummaryCoversTheRange(t *testing.T) {
+	s := database(t, filepath.Join(t.TempDir(), "summary.db"))
+	now := time.UnixMilli(1_790_000_100_000)
+	at := func(ago time.Duration) int64 { return now.Add(-ago).UnixMilli() }
+	add := func(id, source, domain string, started, ended, bytes int64) {
+		t.Helper()
+		_, err := s.Exec(`INSERT INTO connections(node,id,started,ended,source,destination,domain,network,outbound,rule,up,down,app,chain)
+ VALUES('a',?,?,?,?,'9.9.9.9:443',?,'tcp','us','r',?,1,'','["us","Proxy"]')`, id, started, ended, source, domain, bytes)
+		check(t, err)
+	}
+	add("open", "[fd7a::2]:50", "", at(72*time.Hour), 0, 1)
+	add("together 1", "10.0.0.2:50", "Example.org.", at(5*time.Hour), at(5*time.Hour-time.Second), 10)
+	add("together 2", "10.0.0.2:51", "example.org", at(5*time.Hour-2*time.Second), at(5*time.Hour-3*time.Second), 20)
+	add("later", "10.0.0.2:52", "example.org", at(time.Hour), at(59*time.Minute), 40)
+	add("ended in range", "10.0.0.2:53", "example.org", at(30*time.Hour), at(20*time.Hour), 80)
+	add("before", "10.0.0.2:54", "example.org", at(30*time.Hour), at(29*time.Hour), 160)
+	v, err := s.summarize(t.Context(), "a", now, 86400, 100)
+	check(t, err)
+	want := []summaryRow{
+		{0, 0, 0, 0, at(72 * time.Hour), 0, 1, 1, 1},
+		{1, 1, 0, 0, at(time.Hour), at(59 * time.Minute), 1, 40, 1},
+		{1, 1, 0, 0, at(5*time.Hour - 2*time.Second), at(5*time.Hour - 3*time.Second), 2, 30, 2},
+		{1, 1, 0, 0, at(30 * time.Hour), at(20 * time.Hour), 1, 80, 1},
+	}
+	// Which text comes first depends on the order of reading.
+	for i, r := range v.Rows {
+		device, site := v.Devices[r[0]], v.Sites[r[1]]
+		if i == 0 && (device != "fd7a::2" || site != "9.9.9.9") || i > 0 && (device != "10.0.0.2" || site != "example.org") {
+			t.Fatal(i, device, site)
+		}
+		if i >= len(want) || !slices.Equal(r[4:], want[i][4:]) {
+			t.Fatal(i, r, want)
+		}
+	}
+	if len(v.Rows) != len(want) || v.Oldest != 0 || !slices.Equal(v.Paths[0], []string{"us", "Proxy", "us"}) {
+		t.Fatal(len(v.Rows), v.Oldest, v.Paths)
+	}
+	// Too many: the open ones stay, the oldest go, and it says so.
+	v, err = s.summarize(t.Context(), "a", now, 86400, 2)
+	check(t, err)
+	if len(v.Rows) != 2 || v.Rows[0][5] != 0 || v.Oldest != at(time.Hour) {
+		t.Fatal(v.Rows, v.Oldest)
+	}
+	if _, err = s.reader.Exec("DELETE FROM connections"); err == nil {
+		t.Fatal("the reader can write")
+	}
+}

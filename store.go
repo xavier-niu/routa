@@ -17,6 +17,7 @@ import (
 
 type store struct {
 	*sql.DB
+	reader    *sql.DB // for long reads beside the writer
 	path      string
 	retention time.Duration // for nodes without their own
 	live      bool
@@ -150,11 +151,26 @@ func openStore(path string, retention time.Duration) (*store, error) {
 	if err == nil {
 		err = rememberDevices(db)
 	}
+	// A database in memory belongs to its one connection.
+	s.reader = db
+	if err == nil && path != ":memory:" {
+		if s.reader, err = sql.Open("sqlite", path); err == nil {
+			s.reader.SetMaxOpenConns(1)
+			_, err = s.reader.Exec("PRAGMA busy_timeout=5000; PRAGMA query_only=1")
+		}
+	}
 	if err != nil {
-		db.Close()
+		s.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+func (s *store) Close() error {
+	if s.reader != nil && s.reader != s.DB {
+		s.reader.Close()
+	}
+	return s.DB.Close()
 }
 
 // recordedNodes includes instances that were removed but still have history. It
