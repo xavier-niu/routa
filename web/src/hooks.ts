@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useSyncExternalStore } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import { request } from "./api";
 // useStored is state remembered on this device (localStorage).
 export function useStored(
@@ -32,34 +32,6 @@ export function useMedia(query: string) {
     },
     () => matchMedia(query).matches,
   );
-}
-
-// A number that moves to its target instead of jumping there. A new subject is
-// a different number, which starts at its own value.
-export function useGlide(target: number, subject: string, ms = 320) {
-  const [now, set] = useState({ value: target, subject });
-  const at = useRef(target);
-  useEffect(() => {
-    const from = at.current;
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (still || now.subject !== subject || from === target) {
-      at.current = target;
-      set({ value: target, subject });
-      return;
-    }
-    const start = performance.now();
-    let frame = 0;
-    const move = (time: number) => {
-      const t = Math.min(1, Math.max(0, (time - start) / ms));
-      at.current = t < 1 ? from + (target - from) * (1 - (1 - t) ** 3) : target;
-      set({ value: at.current, subject });
-      if (t < 1) frame = requestAnimationFrame(move);
-    };
-    frame = requestAnimationFrame(move);
-    return () => cancelAnimationFrame(frame);
-    // Only a new target starts a move; its own steps must not.
-  }, [target, subject, ms]);
-  return now.subject === subject ? now.value : target;
 }
 
 // useDebounced follows value after ms of quiet, so typing does not filter
