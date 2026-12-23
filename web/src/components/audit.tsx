@@ -1,35 +1,50 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { ranges, useAudit } from "../data";
-import { amount, type Bundle } from "../flows";
+import { amount, type Bundle, type Summary } from "../flows";
 import { clock, count, duration } from "../format";
 import { useNames, useStored } from "../hooks";
 import { link } from "../route";
 import { Empty, Segmented } from "./controls";
 
-// A table row at a distance: how many connections opened in each slice of the
-// range. Rows share the time axis; heights are relative within a row.
-export function Lane({
-  flows,
-  span,
-  slices = 80,
-}: {
-  flows: Bundle[];
-  span?: { from: number; to: number }; // the chosen range when left out
-  slices?: number;
-}) {
-  const audit = useAudit();
-  const { from, to } = span ?? audit;
+type Span = { from: number; to: number };
+// How many connections opened in each slice of a time span.
+function sliced(flows: Bundle[], { from, to }: Span, slices: number) {
   const all = new Array<number>(slices).fill(0);
   for (const f of flows) {
     const at = Math.max(0, (f.Started - from) / (to - from || 1));
-    const i = Math.min(slices - 1, Math.floor(at * slices));
-    all[i] += f.N ?? 1;
+    all[Math.min(slices - 1, Math.floor(at * slices))] += f.N ?? 1;
   }
+  return all;
+}
+const laneSlices = 80;
+// The most that any of these rows has in one slice of the chosen range.
+export const lanePeak = (rows: Summary[], span: Span) =>
+  rows.reduce((most, r) => Math.max(most, ...sliced(r.flows, span, laneSlices)), 0);
+
+// A table row at a distance. Rows share the time axis. Heights are relative
+// within a row, unless "most" gives them one scale.
+export function Lane({
+  flows,
+  span,
+  slices = laneSlices,
+  most,
+}: {
+  flows: Bundle[];
+  span?: Span; // the chosen range when left out
+  slices?: number;
+  most?: number;
+}) {
+  const audit = useAudit();
+  const { from, to } = span ?? audit;
+  const all = sliced(flows, { from, to }, slices);
   const peak = Math.max(...all);
-  // Square roots keep a single connection visible beside a burst.
+  // On one scale, twice the height is twice as many. On a row's own, square
+  // roots keep a single connection visible beside a burst.
+  const height = (n: number) =>
+    Math.max(2.5, 22 * (most ? n / Math.max(most, peak) : Math.sqrt(n / peak)));
   const bars = all.map((n, i) =>
-    n ? `M${i * 10} 24V${24 - 22 * Math.sqrt(n / peak)}h7V24Z` : "",
+    n ? `M${i * 10} 24V${24 - height(n)}h7V24Z` : "",
   );
   return (
     <svg

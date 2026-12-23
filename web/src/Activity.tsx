@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, ListFilter, Pencil } from "lucide-react";
-import { Coverage, DeviceName, Lane, NoConnections, RangeAxis, RangePicker, SortHead, useSort } from "./components/audit";
+import { Coverage, DeviceName, Lane, lanePeak, NoConnections, RangeAxis, RangePicker, SortHead, useSort } from "./components/audit";
 import { Empty, SearchBox, Segmented } from "./components/controls";
 import { DeviceBars, SiteMap } from "./components/charts";
 import { DeviceMark, deviceIcons, GroupTag, SiteMark } from "./components/marks";
@@ -125,6 +125,7 @@ function List({ kind, place }: { kind: Kind; place: Place }) {
           <Breakdown
             key={within}
             flows={matches}
+            all={flows}
             by={by}
             offline={others}
             within={within}
@@ -186,6 +187,7 @@ function Groups({ names }: { names: string[] }) {
 // site handled by two groups appears in both.
 function Breakdown({
   flows,
+  all = flows,
   offline = [],
   by,
   within,
@@ -194,6 +196,7 @@ function Breakdown({
   first = 50,
 }: {
   flows: Bundle[];
+  all?: Bundle[]; // before a search
   offline?: Known[]; // listed after the devices in flows
   by: Dimension;
   within?: "group" | "rule";
@@ -205,6 +208,13 @@ function Breakdown({
   const [limits, more] = usePlaced<Record<string, number>>("limits" + by, {});
   // Devices tell when each was last active, the others when one last opened.
   const seen = by === "device";
+  // Devices are compared with each other, so their bars have one scale, which
+  // a search does not change.
+  const { from, to: until } = useAudit();
+  const most = useMemo(
+    () => (seen ? lanePeak(groupBy(all, by), { from, to: until }) : undefined),
+    [all, by, seen, from, until],
+  );
   const value = seen && sort.by === "last" ? (r: Summary) => r.seen : columns[sort.by];
   // Totals keep changing. While someone reads the list its order does not, and
   // a name that turns up meanwhile goes last.
@@ -252,7 +262,7 @@ function Breakdown({
     </>
   ) : (
     <>
-      <td className="lane"><Lane flows={r.flows} /></td>
+      <td className="lane"><Lane flows={r.flows} most={most} /></td>
       {sites && within !== "group" && (
         <td className="opt-1 clip"><Groups names={r.groups} /></td>
       )}
