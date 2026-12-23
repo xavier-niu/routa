@@ -1551,6 +1551,39 @@ i.down {
   min-height: 0 !important;
   margin: 47px 14px 0 0;
 }
+/* What a rule looked for, then in a quieter tone what kind of thing that is. */
+.rule {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.rule .sub {
+  font-size: 12px;
+}
+.rule em,
+.rule-text em {
+  color: var(--ink-2);
+  font-style: normal;
+}
+/* Never cut off: "reject" is what matters most. */
+.rule em {
+  flex: none;
+  margin-left: 6px;
+}
+.rule em.reject,
+.rule-text em.reject {
+  color: var(--red);
+}
+.rule-text {
+  font-weight: 500;
+}
+.rule-text .sub {
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.chips .rule {
+  max-width: 260px;
+}
 /* The panel shows the route, so the names keep their room. */
 @media (min-width: 1241px) {
   .with-inspector .connections .opt-1 {
@@ -1560,17 +1593,54 @@ i.down {
 .connections {
   table-layout: fixed;
 }
-.connections thead th:nth-child(2) {
-  width: 150px;
+/* Wider than the page: it scrolls by itself, both ways, so that its headings
+   and the bar to scroll it sideways stay in view. */
+.table-wrap[data-wide] {
+  max-height: max(260px, calc(100dvh - var(--bar) - var(--below, 80px)));
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-top: 84px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--soft) transparent;
 }
-.connections thead th:nth-child(3) {
-  width: 21%;
+/* Nothing covers its top, unlike that of the page. */
+.table-wrap[data-wide] > * {
+  --bar: 0px;
 }
-.connections thead th:nth-child(n + 4) {
-  width: 92px;
+.edge {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 15px;
+  cursor: col-resize;
+  touch-action: none;
 }
-.connections thead th:last-child {
-  width: 128px;
+.edge::after {
+  content: "";
+  position: absolute;
+  inset: 11px 7px;
+  width: 1px;
+  background: var(--rule-2);
+  transition: inset 0.15s, background-color 0.15s;
+}
+.edge:hover::after,
+.edge:focus-visible::after,
+.edge[data-held]::after {
+  inset-block: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--blue);
+}
+.edge:focus-visible {
+  outline: none;
+}
+@media (pointer: coarse) {
+  .edge {
+    width: 24px;
+  }
+  .edge::after {
+    right: 7px;
+    left: auto;
+  }
 }
 .connections .when {
   white-space: nowrap;
@@ -1727,6 +1797,55 @@ i.down {
   font-size: 13px;
   font-weight: 500;
   overflow-wrap: anywhere;
+}
+/* What can be chosen, and in its place what was. */
+.filters {
+  align-items: center;
+}
+.filters > button,
+.filters > a {
+  height: 32px;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+.filters > a {
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.filters > .clear {
+  background: none;
+  color: var(--ink-2);
+}
+[role="menuitemradio"] .rule {
+  display: inline-flex;
+}
+.filters .tag {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.date-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.date-range label {
+  display: grid;
+  gap: 4px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.date-range input {
+  width: 214px;
+}
+@media (pointer: coarse) {
+  .filters > button,
+  .filters > a {
+    height: 38px;
+  }
 }
 .chips a:hover {
   background: color-mix(in srgb, var(--blue) 20%, transparent);
@@ -2549,6 +2668,9 @@ button.tile:disabled {
   .opt-2 {
     display: none;
   }
+  .connections .opt-2 {
+    display: table-cell;
+  }
   .breakdown .ago {
     display: block;
     font-size: 12.5px;
@@ -2559,18 +2681,6 @@ button.tile:disabled {
   }
   .breakdown tr > :nth-last-child(2) {
     padding-right: 20px;
-  }
-  .connections thead th:nth-child(2) {
-    width: 138px;
-  }
-  .connections thead th:nth-child(3) {
-    width: 204px;
-  }
-  .connections thead th:nth-child(n + 4) {
-    width: 80px;
-  }
-  .connections thead th:last-child {
-    width: 92px;
   }
   .inspector {
     position: fixed;
@@ -2595,12 +2705,6 @@ button.tile:disabled {
   .pair .donut {
     width: auto;
     margin: 0;
-  }
-}
-/* Beside the sidebar, the route would leave no room for the site's name. */
-@media (max-width: 1080px) {
-  .connections .opt-1 {
-    display: none;
   }
 }
 @media (max-width: 960px) {
@@ -2727,6 +2831,24 @@ button.tile:disabled {
   .toolbar > .search {
     flex-basis: 100%;
   }
+  /* One line to swipe through, up to the edges of the screen. */
+  .filters {
+    flex-wrap: nowrap;
+    margin-inline: -16px;
+    padding: 2px 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .filters > * {
+    flex: none;
+  }
+  .filters > a {
+    max-width: 78vw;
+  }
+  .date-range label,
+  .date-range input {
+    width: 100%;
+  }
   .group-row .entity {
     flex-wrap: wrap;
     row-gap: 0;
@@ -2795,7 +2917,8 @@ button.tile:disabled {
   }
 
   /* Rows fold to two lines: what was reached and when, then who and how much. */
-  .connections thead {
+  .connections thead,
+  .connections .opt-2 {
     display: none;
   }
   .connections,

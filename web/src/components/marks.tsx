@@ -3,6 +3,7 @@ import { Globe, Laptop, Monitor, Network, Smartphone, Tablet, type LucideProps }
 import { useRef } from "react";
 import { useAudit, useUpdates } from "../data";
 import { useDeviceIcon } from "../hooks";
+import { brief, readRule, wording } from "../rule";
 
 const hues = 6;
 // Devices and policy groups are few, so each gets a color of its own until all
@@ -99,6 +100,51 @@ export const GroupTag = ({ name }: { name: string }) => (
     <span className="truncate">{name}</span>
   </span>
 );
+
+const Action = ({ name }: { name: string }) => (
+  <em className={name === "reject" ? "reject" : undefined}>{name}</em>
+);
+// What the rule looked for. Its route is told by the route itself, so only
+// another action is named.
+export function RuleName({ rule }: { rule: string }) {
+  const { name, kind, action } = brief(rule);
+  return (
+    <span className="rule" title={rule || "No rule matched"}>
+      <span className="truncate">
+        {name}
+        {kind && <span className="sub"> {kind}</span>}
+      </span>
+      {action && <Action name={action} />}
+    </span>
+  );
+}
+// All of it: every condition with its values, one per line.
+export function RuleText({ rule }: { rule: string }) {
+  const read = readRule(rule);
+  if (!read) return <code>{rule}</code>;
+  const { parts, join, final, action, options } = read;
+  return (
+    <div className="rule-text" title={rule || undefined}>
+      {!parts.length && (
+        <p>{final ? "final" : "any"} <span className="sub">{final ? "no rule matched" : "connection"}</span></p>
+      )}
+      {parts.flatMap((part, i) =>
+        part.terms.map((term, k) => {
+          const { name, kind } = wording(term, true);
+          return (
+            <p key={i + "/" + k}>
+              {i > 0 && k === 0 && <span className="sub">{join} </span>}
+              {part.not && <span className="sub">not </span>}
+              {name} {kind && <span className="sub">{kind}</span>}
+            </p>
+          );
+        }),
+      )}
+      {action && action !== "route" && <p><Action name={action} /></p>}
+      {options.length > 0 && <p className="sub">{options.join(", ")}</p>}
+    </div>
+  );
+}
 
 // The group that chose the route, then where it left the network.
 export function Route({ path }: { path: string[] }) {

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AppWindow,
   ArrowUp,
@@ -14,40 +14,63 @@ import {
 import { date, usePoll, type Connection, type NodeInfo } from "./api";
 import { DeviceName, Lane, lasted, SortHead, useSort } from "./components/audit";
 import { useCopy } from "./clipboard";
+import { useColumns } from "./columns";
 import { Choose } from "./components/Choose";
 import { Command, Empty, SearchBox, Segmented } from "./components/controls";
-import { DeviceMark, GroupTag, Route, SiteMark } from "./components/marks";
+import { DeviceMark, GroupTag, Route, RuleName, RuleText, SiteMark } from "./components/marks";
 import { Button } from "./components/ui/button";
-import { rowLimit } from "./data";
+import { ErrorText } from "./components/ErrorText";
+import { Input } from "./components/ui/input";
+import { rowLimit, useAudit } from "./data";
+import { periodName, periods, request, sizeName, sizes } from "./filters";
 import { splitAddress, toFlow, total, valueOf, type Flow } from "./flows";
 import { bytes, clock, count, stretch, time } from "./format";
 import { useDebounced, useNames } from "./hooks";
 import { usePlaced, useReading } from "./reading";
+import { brief, target } from "./rule";
 import { link, type Place } from "./route";
 
-const facets = ["device", "site", "group", "rule", "route", "port"] as const;
+// In the order of the filters. Those of "exact" are compared with each row too.
+const exact = ["site", "device", "rule", "group", "route", "port", "network"] as const;
+type Exact = (typeof exact)[number];
+const facets = ["date", ...exact, "size"] as const;
 type Facet = (typeof facets)[number];
 const facetName = {
+  date: "Date",
   device: "Device",
   site: "Site",
   group: "Policy group",
   rule: "Rule",
   route: "Outbound",
   port: "Port",
+  network: "Protocol",
+  size: "Size",
 };
-const facetOf = (f: Flow, by: Facet) =>
-  by === "port" ? f.port : valueOf(f, by);
+const facetOf = (f: Flow, by: Exact) =>
+  by === "port" ? f.port : by === "network" ? f.Network : valueOf(f, by);
 
 const columns = {
   started: (f: Flow) => f.Started,
   device: (f: Flow) => f.device,
   site: (f: Flow) => f.site,
+  rule: (f: Flow) => brief(f.Rule).name.toLowerCase(),
   route: (f: Flow) => f.Outbound,
   up: (f: Flow) => f.Up,
   down: (f: Flow) => f.Down,
   time: (f: Flow) => (f.Ended || Date.now()) - f.Started,
 };
 type Column = keyof typeof columns;
+// In the order of the table. The site gets what is left.
+const widths: Record<Column, number> = {
+  site: 250,
+  device: 142,
+  rule: 176,
+  route: 190,
+  up: 84,
+  down: 84,
+  time: 84,
+  started: 128,
+};
 
 export function Connections({
   node,
@@ -75,24 +98,16 @@ export function Connections({
       params: { ...Object.fromEntries(chosen), [facet]: value },
     });
 
-  // The server searches everything it has kept, so hand it the narrowest text
-  // available and apply the exact filters to what comes back.
   const text = useDebounced(query.trim(), 250);
-  const narrow =
-    text ||
-    ["site", "device", "route", "rule", "group"]
-      .map((f) => place.params.get(f))
-      // Groups are stored as JSON, where these characters are escaped.
-      .find((v) => v && !/[<>&"\\]/.test(v)) ||
-    "";
+  const asked = request(place.params);
   const { data, error } = usePoll<Connection[]>(
-    `${node.ID}/connections?state=${state}&limit=${rowLimit}&q=${encodeURIComponent(narrow)}`,
+    `${node.ID}/connections?state=${state}&limit=${rowLimit}&q=${encodeURIComponent(text)}${asked && "&" + asked}`,
     state === "active" ? 2000 : 8000,
     node.Connections === "off",
   );
   const all = (data ?? []).map(toFlow);
   const rows = all.filter((f) =>
-    chosen.every(([by, value]) => facetOf(f, by) === value),
+    exact.every((by) => !place.params.has(by) || facetOf(f, by) === place.params.get(by)),
   );
   const value = columns[sort.by];
   rows.sort((a, b) => {
@@ -101,10 +116,26 @@ export function Connections({
     return (x < y ? -1 : x > y ? 1 : 0) * (sort.down ? -1 : 1);
   });
   const filters = place.params.toString();
+  const { offline } = useAudit();
+  const [custom, customize] = useState(false);
+  const choices = (by: Facet) => {
+    if (by === "date")
+      return [
+        ...periods.filter((p) => p.seconds <= node.RetentionDays * 86400).map((p) => p.value),
+        "custom",
+      ];
+    if (by === "size") return sizes.map((s) => s.value);
+    const found = new Set(all.map((f) => facetOf(f, by)));
+    // Also the devices that have been offline for a while.
+    if (by === "device" && !chosen.length && !text) offline.forEach((d) => found.add(d.Address));
+    const label = (v: string) => (by === "rule" ? brief(v).name : (by === "device" && names[v]) || v);
+    return [...found].sort((a, b) => label(a).localeCompare(label(b), undefined, { numeric: true }));
+  };
   // Rows stay put while someone reads them or has one open. New connections
   // wait behind a button instead of pushing the list down.
   const table = useRef<HTMLDivElement>(null);
   const reading = useReading(table);
+  const size = useColumns(table, "connections", widths);
   const list = [state, filters, text, sort.by, sort.down].join();
   const [, redraw] = useState(0);
   const kept = useRef<{ list: string; rows: Flow[] }>(undefined);
@@ -137,6 +168,7 @@ export function Connections({
     redraw((n) => n + 1);
     inspect("");
     window.scrollTo(0, 0);
+    table.current?.scrollTo(0, 0);
   };
 
   if (node.Connections === "off")
@@ -202,37 +234,62 @@ export function Connections({
             query={query}
             change={search}
           />
-          {(["device", "route"] as const).map((by) =>
-            place.params.has(by) ? null : (
+        </div>
+        <div className="chips filters">
+          {facets.map((by) => {
+            const v = place.params.get(by);
+            if (v !== null)
+              return (
+                <a key={by} href={set(by)} aria-label={`Remove filter ${facetName[by]} ${v}`}>
+                  <span className="sub">{facetName[by]}</span>
+                  <FilterValue by={by} value={v} />
+                  <X size={13} aria-hidden />
+                </a>
+              );
+            // Sites are found by searching. Without a history there are no dates.
+            if (by === "site" || (by === "date" && !recorded)) return null;
+            return (
               <Pick
                 key={by}
                 label={facetName[by]}
-                options={[...new Set(all.map((f) => facetOf(f, by)))].sort()}
-                name={(v) => (by === "device" && names[v]) || v || "Unknown"}
+                options={choices(by)}
+                name={(v) => (by === "device" && names[v]) || (by === "rule" ? brief(v).name : v) || "Unknown"}
+                show={(v, others) => (
+                  <>
+                    <FilterValue by={by} value={v} />
+                    {/* Two rules that look for the same differ in where they lead. */}
+                    {by === "rule" &&
+                      others.some((o) => o !== v && brief(o).name === brief(v).name) &&
+                      target(v) && <span className="sub"> → {target(v)}</span>}
+                  </>
+                )}
                 choose={(v) => {
+                  if (v === "custom") return customize(true);
+                  customize(false);
+                  // Few of the open connections are from another day.
+                  if (by === "date" && state === "active") setState("all");
                   location.hash = set(by, v);
                 }}
               />
-            ),
-          )}
+            );
+          })}
+          {chosen.length > 1 && <a className="clear" href={link("Connections")}>Clear all</a>}
         </div>
-        {chosen.length > 0 && (
-          <div className="chips">
-            {chosen.map(([by, v]) => (
-              <a key={by} href={set(by)} aria-label={`Remove filter ${facetName[by]} ${v}`}>
-                <span className="sub">{facetName[by]}</span>
-                {by === "device" ? <DeviceName ip={v} /> : v || "Unknown"}
-                <X size={13} aria-hidden />
-              </a>
-            ))}
-            {chosen.length > 1 && <a href={link("Connections")}>Clear all</a>}
-          </div>
+        {custom && !place.params.has("date") && (
+          <DateRange
+            cancel={() => customize(false)}
+            choose={(v) => {
+              customize(false);
+              if (state === "active") setState("all");
+              location.hash = set("date", v);
+            }}
+          />
         )}
         {data && data.length >= rowLimit && (
           <p className="notice">
             Showing {rowLimit.toLocaleString()} matches
             {state === "all" ? ": open ones first, then the newest closed" : ", newest first"}.
-            Search to reach older connections.
+            Pick a date or search to reach older connections.
           </p>
         )}
         {error && data && (
@@ -250,13 +307,14 @@ export function Connections({
           <table className="grid-table connections">
             <thead>
               <tr>
-                <SortHead id="site" text {...head}>Site</SortHead>
-                <SortHead id="device" text {...head}>Device</SortHead>
-                <SortHead id="route" text className="opt-1" {...head}>Route</SortHead>
-                <SortHead id="up" className="num" {...head}>TX</SortHead>
-                <SortHead id="down" className="num" {...head}>RX</SortHead>
-                <SortHead id="time" className="num opt-2" {...head}>Lasted</SortHead>
-                <SortHead id="started" className="num" {...head}>Opened</SortHead>
+                <SortHead id="site" text {...size("site", "Site")} {...head}>Site</SortHead>
+                <SortHead id="device" text {...size("device", "Device")} {...head}>Device</SortHead>
+                <SortHead id="rule" text className="opt-1" {...size("rule", "Rule")} {...head}>Rule</SortHead>
+                <SortHead id="route" text className="opt-1" {...size("route", "Route")} {...head}>Route</SortHead>
+                <SortHead id="up" className="num" {...size("up", "TX")} {...head}>TX</SortHead>
+                <SortHead id="down" className="num" {...size("down", "RX")} {...head}>RX</SortHead>
+                <SortHead id="time" className="num opt-2" {...size("time", "Lasted")} {...head}>Lasted</SortHead>
+                <SortHead id="started" className="num" {...size("started", "Opened")} {...head}>Opened</SortHead>
               </tr>
             </thead>
             {sections.filter((d) => d.first < limit).map((d) => (
@@ -276,6 +334,7 @@ export function Connections({
                       </div>
                     </th>
                     <td className="who">{count(d.rows.length, "connection")}</td>
+                    <td className="opt-1" />
                     <td className="opt-1" />
                     <td className="num up">{bytes(total(d.rows, "Up"))}</td>
                     <td className="num down">{bytes(total(d.rows, "Down"))}</td>
@@ -303,6 +362,7 @@ export function Connections({
                     <td className="who">
                       <DeviceName ip={f.device} />
                     </td>
+                    <td className="opt-1"><RuleName rule={f.Rule} /></td>
                     <td className="opt-1"><Route path={f.path} /></td>
                     <td className={num("up") + (f.Up ? " up" : " up none")}>{bytes(f.Up)}</td>
                     <td className={num("down") + (f.Down ? " down" : " down none")}>{bytes(f.Down)}</td>
@@ -352,15 +412,27 @@ export function Connections({
   );
 }
 
+function FilterValue({ by, value: v }: { by: Facet; value: string }) {
+  if (by === "device") return <DeviceName ip={v} />;
+  if (by === "rule") return <RuleName rule={v} />;
+  if (by === "group") return v ? <GroupTag name={v} /> : "Unknown";
+  if (by === "date") return v === "custom" ? "Custom range…" : periodName(v);
+  if (by === "size") return sizeName(v);
+  if (by === "network") return v.toUpperCase();
+  return v || "Unknown";
+}
+
 function Pick({
   label,
   options,
   name,
+  show,
   choose,
 }: {
   label: string;
   options: string[];
-  name: (v: string) => string;
+  name: (v: string) => string; // to find it by typing
+  show: (v: string, all: string[]) => ReactNode;
   choose: (v: string) => void;
 }) {
   return (
@@ -368,13 +440,12 @@ function Pick({
       options={options.map((o) => ({
         value: o,
         text: name(o),
-        label: <span className="truncate">{name(o)}</span>,
+        label: <span className="truncate">{show(o, options)}</span>,
       }))}
       onChange={choose}
     >
       <Button
         variant="outline"
-        className="h-9 max-sm:h-11 max-sm:flex-1"
         aria-label={"Filter by " + label.toLowerCase()}
         disabled={!options.length}
       >
@@ -382,6 +453,40 @@ function Pick({
         <ChevronDown className="text-ink-2" />
       </Button>
     </Choose>
+  );
+}
+
+function DateRange({ choose, cancel }: { choose: (v: string) => void; cancel: () => void }) {
+  const [error, fail] = useState("");
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return (
+    <form
+      className="date-range"
+      onKeyDown={(e) => e.key === "Escape" && cancel()}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const form = new FormData(e.currentTarget);
+        const [from, to] = [String(form.get("from")), String(form.get("to"))];
+        if (!from && !to) return fail("Enter a start or an end");
+        if (from && to && to < from) return fail("The end is before the start");
+        choose(from + "~" + to);
+      }}
+    >
+      <label>
+        From
+        <Input type="datetime-local" name="from" defaultValue={today + "T00:00"} autoFocus />
+      </label>
+      <label>
+        To
+        <Input type="datetime-local" name="to" />
+      </label>
+      <Button>Apply</Button>
+      <Button type="button" variant="outline" onClick={cancel}>
+        Cancel
+      </Button>
+      <ErrorText error={error} />
+    </form>
   );
 }
 
@@ -402,7 +507,7 @@ function describe(f: Flow, device?: string) {
     Device: device ? `${device} (${f.device})` : f.device,
     Source: f.Source,
     App: f.App,
-    Rule: f.Rule || "Not reported",
+    Rule: f.Rule || "final",
     Route: f.path.join(" → ") || "Unknown",
     TX: exact(f.Up),
     RX: exact(f.Down),
@@ -507,7 +612,7 @@ function Inspector({
         <li>
           <i className="mark"><ListFilter size={14} aria-hidden /></i>
           <span>Rule</span>
-          <code>{f.Rule || "Not reported"}</code>
+          <RuleText rule={f.Rule} />
         </li>
         <li>
           <i className="mark"><Split size={14} aria-hidden /></i>

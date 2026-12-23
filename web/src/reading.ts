@@ -74,7 +74,7 @@ export function useReading(list: RefObject<HTMLElement | null>, on = true) {
     if (!el) return;
     let over = false;
     let focus = false;
-    const check = () => set(over || focus || window.scrollY > 120);
+    const check = () => set(over || focus || window.scrollY > 120 || el.scrollTop > 120);
     const listen = (target: EventTarget, type: string, fn: (e: Event) => void) => {
       const run = (e: Event) => (fn(e), check());
       target.addEventListener(type, run, { passive: true });
@@ -90,6 +90,7 @@ export function useReading(list: RefObject<HTMLElement | null>, on = true) {
       }),
       listen(el, "focusout", () => (focus = false)),
       listen(window, "scroll", () => {}),
+      listen(el, "scroll", () => {}), // a wide table scrolls by itself
     ];
     check();
     return () => stop.forEach((fn) => fn());

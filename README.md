@@ -178,9 +178,12 @@ desktop, laptop, tablet or phone. Both are saved with your account, so they
 follow you to every browser, and are not shared with other accounts.
 
 Connections opens on the ones still open; switch to Closed or All for the
-rest. It lists the device, site, route, bytes and duration of every
+rest. It lists the device, site, rule, route, bytes and duration of every
 connection, with a heading and a histogram for each hour. The list holds still while you
-read it, and new connections wait behind a button. Sort by any column, filter by device or outbound, and select
+read it, and new connections wait behind a button. Drag the edge of a
+heading to resize its column, or double-click it to reset them all; this browser
+remembers the widths. A table wider than the page scrolls sideways. Sort by any column, or filter by date,
+device, rule, policy group, outbound, port, protocol and size. Select
 a row to follow it from device to site. Search covers all recorded history and
 returns up to 5,000 matches, open ones first. Filters are part of the address, so you can
 share a link.

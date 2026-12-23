@@ -163,6 +163,8 @@ export function SortHead<K extends string>({
   toggle,
   text,
   className,
+  column,
+  edge,
   children,
 }: {
   id: K;
@@ -170,6 +172,8 @@ export function SortHead<K extends string>({
   toggle: (id: K, down?: boolean) => void;
   text?: boolean; // names start from A, numbers from the largest
   className?: string;
+  column?: string; // with "edge", from useColumns
+  edge?: ReactNode;
   children: ReactNode;
 }) {
   const on = sort.by === id;
@@ -177,12 +181,14 @@ export function SortHead<K extends string>({
   return (
     <th
       className={className}
+      data-column={column}
       aria-sort={on ? (sort.down ? "descending" : "ascending") : undefined}
     >
       <button onClick={() => toggle(id, !text)}>
         {children}
         {on && <Icon size={12} aria-hidden />}
       </button>
+      {edge}
     </th>
   );
 }
