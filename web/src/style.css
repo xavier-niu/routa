@@ -664,7 +664,7 @@ main {
   font-weight: 500;
   letter-spacing: -0.01em;
 }
-.plot.busy :is(.cols, strong) {
+.plot.busy :is(svg, strong) {
   opacity: 0.4;
 }
 .plot-area {
@@ -674,38 +674,27 @@ main {
   cursor: crosshair;
   touch-action: pan-y;
 }
-/* Columns share whole pixels, so the space between two bars is always even. */
-.cols {
+.plot-area svg {
   position: absolute;
   inset: 0;
-  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
-.col {
-  position: relative;
-  flex: 1;
-  min-width: 0;
+.trace {
+  fill: none;
+  stroke: var(--series);
+  stroke-width: 1.75px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
 }
-.col .bar {
-  position: absolute;
-  bottom: calc(100% - var(--zero));
-  left: 0;
-  right: var(--between);
-  background: var(--series);
+/* Flat, and light enough to see the other one and the lines behind it. */
+.area {
+  fill: var(--series);
+  opacity: 0.24;
 }
-.col .bar.hangs {
-  top: calc(var(--zero) + 1px);
-  bottom: auto;
-}
-/* The zero line is strong only where something was recorded. */
-.col:not(.gap)::after {
-  content: "";
-  position: absolute;
-  inset: var(--zero) 0 auto;
-  height: 1px;
-  background: var(--soft);
-}
-.reading .col:not(.at-cursor) .bar {
-  opacity: 0.35;
+.up .area {
+  opacity: 0.4;
 }
 .grid-line {
   position: absolute;
@@ -733,6 +722,23 @@ main {
   inset: 0;
   z-index: 2;
   pointer-events: none;
+}
+.cursor {
+  position: absolute;
+  inset-block: 0;
+  left: var(--x);
+  width: 1px;
+  background: var(--soft);
+}
+.cursor-dot {
+  position: absolute;
+  left: var(--x);
+  width: 9px;
+  height: 9px;
+  margin: -4.5px -4px;
+  border-radius: 50%;
+  background: var(--series);
+  box-shadow: 0 0 0 2px var(--sheet);
 }
 /* On the side with more room, and always inside the chart. */
 .plot .at {
