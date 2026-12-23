@@ -193,7 +193,11 @@ func (s *server) handler() http.Handler {
 		default:
 			seconds = 60
 		}
-		data, err := n.trafficDB.history(r.Context(), n.cfg.ID, time.Now().Add(-time.Second), seconds)
+		step, _ := strconv.ParseInt(r.URL.Query().Get("step"), 10, 64)
+		if step < 1 || seconds/step > 400 || seconds/step < 10 {
+			step = seconds / 60
+		}
+		data, err := n.trafficDB.history(r.Context(), n.cfg.ID, time.Now().Add(-time.Second), seconds, step)
 		send(w, data, err)
 	})
 	route("GET /api/{id}/connections", func(w http.ResponseWriter, r *http.Request, n *node) {

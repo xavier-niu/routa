@@ -459,14 +459,19 @@ type point struct {
 	Samples int     `json:"samples"`
 }
 type history struct {
-	Points                 [60]point
+	Points                 []point
 	Up, Down, Start, Width int64
 }
 
-func (s *store) history(ctx context.Context, node string, now time.Time, seconds int64) (history, error) {
-	h := history{Start: now.Unix() - seconds + 1, Width: seconds / 60}
+// history sums up the last seconds in buckets of the given width. Buckets begin
+// on round times, so they stay the same from one call to the next; the first
+// and the last can be shorter.
+func (s *store) history(ctx context.Context, node string, now time.Time, seconds, width int64) (history, error) {
+	first := now.Unix() - seconds + 1
+	h := history{Start: first - first%width, Width: width}
+	h.Points = make([]point, (now.Unix()-h.Start)/width+1)
 	rows, err := s.QueryContext(ctx, `SELECT (second-?)/? AS bucket,sum(up),sum(down),count(*)
- FROM traffic WHERE node=? AND second BETWEEN ? AND ? GROUP BY bucket`, h.Start, h.Width, node, h.Start, now.Unix())
+ FROM traffic WHERE node=? AND second BETWEEN ? AND ? GROUP BY bucket`, h.Start, h.Width, node, first, now.Unix())
 	if err != nil {
 		return h, err
 	}

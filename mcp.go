@@ -222,7 +222,7 @@ func (s *server) tools(pin string, write bool) *mcp.Server {
 		if n.cfg.Traffic == "live" && in.Seconds != 60 {
 			return nil, errors.New("this instance keeps only live traffic")
 		}
-		return n.trafficDB.history(ctx, n.cfg.ID, time.Now().Add(-time.Second), in.Seconds)
+		return n.trafficDB.history(ctx, n.cfg.ID, time.Now().Add(-time.Second), in.Seconds, in.Seconds/60)
 	})
 	addTool(srv, "list_outbounds", "Get outbound groups, selections and measured latency in milliseconds.", func(ctx context.Context, in InstanceInput) (any, error) {
 		s.mu.RLock()

@@ -57,7 +57,7 @@ func TestHistoryAndRetention(t *testing.T) {
 	}
 	check(t, s.Close())
 	s = database(t, path)
-	h, err := s.history(t.Context(), "us", now, 60)
+	h, err := s.history(t.Context(), "us", now, 60, 1)
 	check(t, err)
 	if h.Up != 50 || h.Down != 200 || h.Points[59].Up != 25 {
 		t.Fatal(h)
@@ -145,7 +145,7 @@ func TestLiveOnly(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		check(t, s.sample("cn", now.Add(time.Duration(i)*time.Second), &pb.Status{TrafficAvailable: true, Uplink: 1}))
 	}
-	h, err := s.history(t.Context(), "cn", now.Add(99*time.Second), 3600)
+	h, err := s.history(t.Context(), "cn", now.Add(99*time.Second), 3600, 60)
 	check(t, err)
 	if h.Up > 62 || h.Up < 60 {
 		t.Fatal("unbounded live samples", h.Up)
@@ -470,5 +470,28 @@ func TestConnectionsInBatches(t *testing.T) {
 		if _, err := s.batch(t.Context(), "a", in, now); err == nil {
 			t.Error("accepted", in)
 		}
+	}
+}
+
+func TestHistoryBuckets(t *testing.T) {
+	s := database(t, filepath.Join(t.TempDir(), "buckets.db"))
+	now := time.Unix(1_790_000_123, 0)
+	for i := range int64(3700) {
+		_, err := s.Exec("INSERT INTO traffic(node,second,up,down) VALUES('a',?,1,2)", now.Unix()-i)
+		check(t, err)
+	}
+	h, err := s.history(t.Context(), "a", now, 3600, 600)
+	check(t, err)
+	// Exactly the last hour, in buckets that begin at :00, :10 and so on.
+	if h.Up != 3600 || h.Down != 7200 || h.Start%600 != 0 || len(h.Points) != 7 {
+		t.Fatal(h.Up, h.Down, h.Start, len(h.Points))
+	}
+	if mid := h.Points[3]; mid.Samples != 600 || mid.Up != 1 || mid.Down != 2 {
+		t.Fatal(mid)
+	}
+	next, err := s.history(t.Context(), "a", now.Add(5*time.Second), 3600, 600)
+	check(t, err)
+	if next.Start != h.Start || next.Points[3] != h.Points[3] {
+		t.Fatal("a bucket changed while time went on")
 	}
 }
