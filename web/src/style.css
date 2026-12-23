@@ -460,6 +460,58 @@ main {
 .panel + .table-wrap {
   margin-top: 16px !important;
 }
+/* The time range */
+.range-picker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.range-picker > button {
+  font-variant-numeric: tabular-nums;
+}
+.range-menu {
+  display: flex;
+  padding: 8px;
+}
+.range-presets {
+  display: grid;
+  align-content: start;
+  min-width: 172px;
+}
+.range-presets button {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  text-align: left;
+}
+.range-presets button:hover {
+  background: var(--wash);
+}
+.range-presets .on {
+  background: var(--blue-wash);
+  color: var(--blue);
+  font-weight: 550;
+}
+.range-menu form {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  width: 244px;
+  margin-left: 8px;
+  padding: 6px 8px 6px 16px;
+  border-left: 1px solid var(--rule);
+}
+.range-menu label {
+  display: grid;
+  gap: 4px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.range-menu p {
+  margin: 0;
+  font-size: 12.5px;
+}
 /* Two charts in one line, or one over all of it. */
 .twins {
   display: grid;
@@ -728,7 +780,7 @@ main {
 .plot.big .plot-area {
   height: clamp(190px, 58dvh, 560px);
 }
-.plot-area svg {
+.plot-area > svg {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -785,6 +837,22 @@ main {
   left: var(--x);
   width: 1px;
   background: var(--soft);
+}
+/* The part of the time that is dragged over. */
+.part {
+  position: absolute;
+  inset-block: 0;
+  z-index: 1;
+  border-inline: 1px solid var(--blue);
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  pointer-events: none;
+}
+.plot .zoom {
+  position: absolute;
+  top: 8px;
+  left: clamp(112px, var(--x), 100% - 112px);
+  z-index: 3;
+  transform: translateX(-50%);
 }
 .cursor-dot {
   position: absolute;
@@ -2936,6 +3004,23 @@ button.tile:disabled {
   }
   .twins {
     grid-auto-flow: row;
+  }
+  .range-menu {
+    flex-direction: column;
+    width: calc(100vw - 24px);
+  }
+  .range-presets {
+    grid-template-columns: 1fr 1fr;
+  }
+  .range-presets button {
+    height: 40px;
+  }
+  .range-menu form {
+    width: auto;
+    margin: 8px 0 0;
+    padding: 12px 8px 8px;
+    border-top: 1px solid var(--rule);
+    border-left: 0;
   }
   .larger-view {
     padding: 16px;

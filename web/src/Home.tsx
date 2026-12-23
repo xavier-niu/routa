@@ -1,6 +1,7 @@
 import { Maximize2 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { Coverage, NoConnections, RangePicker } from "./components/audit";
+import { Coverage, NoConnections } from "./components/audit";
+import { RangePicker } from "./components/RangePicker";
 import { GroupShare, Paths, Rhythm } from "./components/charts";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "./components/ui/dialog";
@@ -70,7 +71,8 @@ function Larger({
 
 export function Overview() {
   const { node, flows, range } = useAudit();
-  const seconds = node.Traffic === "record" ? range : "60";
+  // Live traffic goes back a minute.
+  const traffic = node.Traffic === "record" ? range : "60";
   const off = node.Connections === "off";
   return (
     <>
@@ -90,12 +92,12 @@ export function Overview() {
         <RangePicker />
       </header>
       <div className="twins">
-        <Larger title="Traffic" ranges={seconds !== "60"}>
-          {(big) => <TrafficChart node={node} seconds={seconds} big={big} />}
+        <Larger title="Traffic" ranges={traffic !== "60"}>
+          {(big) => <TrafficChart node={node} range={traffic} big={big} />}
         </Larger>
         {node.Connections === "record" && (
           <Larger title="Connections" ranges>
-            {(big) => <ConnectionsChart node={node} seconds={range} big={big} />}
+            {(big) => <ConnectionsChart node={node} range={range} big={big} />}
           </Larger>
         )}
       </div>

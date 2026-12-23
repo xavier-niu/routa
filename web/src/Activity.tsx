@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, ListFilter, Pencil } from "lucide-react";
-import { Coverage, DeviceName, Lane, lanePeak, NoConnections, RangeAxis, RangePicker, SortHead, useSort } from "./components/audit";
+import { Coverage, DeviceName, Lane, lanePeak, NoConnections, RangeAxis, SortHead, useSort } from "./components/audit";
+import { RangePicker } from "./components/RangePicker";
 import { Empty, SearchBox, Segmented } from "./components/controls";
 import { DeviceBars, SiteMap } from "./components/charts";
 import { DeviceMark, deviceIcons, GroupTag, SiteMark } from "./components/marks";
@@ -210,7 +211,7 @@ function Breakdown({
   const seen = by === "device";
   // Devices are compared with each other, so their bars have one scale, which
   // a search does not change.
-  const { from, to: until } = useAudit();
+  const { from, to: until, lastSeen } = useAudit();
   const most = useMemo(
     () => (seen ? lanePeak(groupBy(all, by), { from, to: until }) : undefined),
     [all, by, seen, from, until],
@@ -228,8 +229,11 @@ function Breakdown({
   if (ranks.current.order !== order) ranks.current = { order, of: new Map() };
   const summarize = (list: Bundle[], key: Dimension, section = "") => {
     const rank = reading ? ranks.current.of.get(key + section) : undefined;
-    const all = groupBy(list, key);
-    if (key === "device") all.push(...offline.map(quiet));
+    let all = groupBy(list, key);
+    if (key === "device")
+      all = all
+        .map((r) => ({ ...r, seen: Math.max(r.seen, lastSeen.get(r.name) ?? 0) }))
+        .concat(offline.map(quiet));
     const rows = all.sort((a, b) => {
       const i = rank?.get(a.name) ?? Infinity,
         j = rank?.get(b.name) ?? Infinity;

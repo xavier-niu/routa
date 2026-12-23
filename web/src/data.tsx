@@ -2,6 +2,7 @@
 // numbers on Overview, Devices and Sites always agree.
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -11,17 +12,13 @@ import {
 } from "react";
 import { usePoll, type Known, type NodeInfo, type Summed } from "./api";
 import { toBundles, type Bundle } from "./flows";
-
-export const ranges = [
-  { value: "3600", label: "1h", text: "last hour" },
-  { value: "86400", label: "24h", text: "last 24 hours" },
-  { value: "604800", label: "7d", text: "last 7 days" },
-];
+import { isPast, parseRange, queryOf } from "./range";
 
 type Audit = {
   node: NodeInfo;
   flows: Bundle[];
   offline: Known[]; // devices without a connection in flows, most recent first
+  lastSeen: Map<string, number>; // each device, also after the chosen range
   active: Set<string>; // devices with a connection in the last 15 minutes
   ready: boolean;
   error: boolean;
@@ -31,6 +28,8 @@ type Audit = {
   range: string; // what is shown
   wanted: string; // what was chosen, until it is there
   setRange: (range: string) => void;
+  before?: string; // the range that was zoomed into
+  goBack: () => void;
 };
 const Context = createContext<Audit | null>(null);
 export const useAudit = () => useContext(Context)!;
@@ -74,14 +73,34 @@ export function AuditProvider({
   children: ReactNode;
 }) {
   // Not remembered between visits: a day is the range to start from.
-  const [chosen, setRange] = useState("86400");
+  const [ranges, setRanges] = useState(["86400"]);
+  const chosen = ranges[ranges.length - 1];
+  const setRange = useCallback(
+    // From one to a part of it and further in, each can be left again.
+    (range: string) => setRanges((old) => (parseRange(range).to ? [...old, range] : [range])),
+    [],
+  );
+  const goBack = useCallback(
+    () => setRanges((old) => (old.length > 1 ? old.slice(0, -1) : old)),
+    [],
+  );
   // Another instance may keep less than the range last chosen.
-  const wanted = Number(chosen) > node.RetentionDays * 86400 ? "86400" : chosen;
+  const { seconds: length, to: fixed } = parseRange(chosen);
+  const wanted = !fixed && length > node.RetentionDays * 86400 ? "86400" : chosen;
   // A week is a lot to add up, and changes little from one moment to the next.
   const { data: fresh, error } = usePoll<Summed>(
-    `${node.ID}/summary?seconds=${wanted}`,
-    node.Connections !== "record" ? 3000 : wanted === "604800" ? 30_000 : 10_000,
+    `${node.ID}/summary?${queryOf(wanted)}`,
+    node.Connections !== "record"
+      ? 3000
+      : isPast(wanted)
+        ? 3600_000
+        : length <= 86400
+          ? 10_000
+          : length <= 604800
+            ? 30_000
+            : 300_000,
     node.Connections === "off",
+    60_000,
   );
   // The last range stays until the next one is there.
   const last = useRef<{ node: string; range: string; data: Summed }>(undefined);
@@ -95,8 +114,10 @@ export function AuditProvider({
     node.Connections !== "record",
   );
   const seen = useMemo(() => {
-    const to = Date.now();
-    const from = to - Number(range) * 1000;
+    const now = Date.now();
+    const span = parseRange(range);
+    const to = Math.min(span.to ?? now, now);
+    const from = span.from ?? now - span.seconds * 1000;
     const flows = data ? toBundles(data) : [];
     return {
       from,
@@ -104,7 +125,7 @@ export function AuditProvider({
       flows,
       active: new Set(
         flows
-          .filter((f) => !f.Ended || f.Ended >= to - 15 * 60_000)
+          .filter((f) => !f.Ended || f.Ended >= now - 15 * 60_000)
           .map((f) => f.device),
       ),
       oldest: data?.Oldest,
@@ -116,13 +137,23 @@ export function AuditProvider({
     const here = new Set(seen.flows.map((f) => f.device));
     return known.filter((d) => !here.has(d.Address));
   }, [data, known, seen]);
+  // Also those that are active now while the page shows an earlier time.
+  const active = useMemo(() => {
+    const since = Date.now() - 15 * 60_000;
+    return new Set([...seen.active, ...(known ?? []).filter((d) => d.Last >= since).map((d) => d.Address)]);
+  }, [seen, known]);
+  const lastSeen = useMemo(() => new Map((known ?? []).map((d) => [d.Address, d.Last])), [known]);
   const value = {
     offline,
+    lastSeen,
     node,
     range,
     wanted,
     setRange,
+    before: ranges[ranges.length - 2],
+    goBack,
     ...seen,
+    active,
     ready: !!data,
     error: !!error,
   };

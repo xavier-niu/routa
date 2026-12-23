@@ -1,4 +1,6 @@
+import { ZoomIn } from "lucide-react";
 import {
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -8,18 +10,22 @@ import {
   type PointerEvent,
 } from "react";
 import { usePoll, type Chart, type NodeInfo, type Openings } from "./api";
-import { bytes, speed } from "./format";
+import { Button } from "./components/ui/button";
+import { useAudit } from "./data";
+import { bytes, duration, speed } from "./format";
 import { useMedia } from "./hooks";
+import { between, isPast, parseRange, queryOf, spanName } from "./range";
 
-// Seconds per point for each range, in the page and in the larger view.
-const steps: Record<string, [number, number]> = {
-  "60": [1, 1],
-  "3600": [60, 15],
-  "86400": [1200, 300],
-  "604800": [7200, 1800],
+// Seconds per point: round times, and as many points as the chart has room for.
+const widths = [1, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 10800, 21600, 28800, 86400];
+const widthOf = (seconds: number, points: number) =>
+  widths.find((w) => seconds / w <= points) ?? 86400;
+const every = (range: string) => {
+  const { seconds } = parseRange(range);
+  if (range === "60") return 1000;
+  if (isPast(range)) return 3600_000;
+  return seconds < 86400 ? 5000 : seconds <= 604800 ? 30_000 : 300_000;
 };
-const every = (seconds: string) =>
-  seconds === "60" ? 1000 : Number(seconds) < 86400 ? 5000 : 30000;
 
 // The axis tops out on a round number of the unit people read.
 function ceiling(peak: number, base: number) {
@@ -56,23 +62,25 @@ const day = (d: Date) =>
   d.toLocaleString(undefined, { month: "short", day: "numeric" });
 
 // Round times along the bottom, clear of "Now" at the end.
-function hours(chart: { Start: number; Width: number; Points: unknown[] }) {
+const minute = 60_000;
+const intervals = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720].map((m) => m * minute);
+function hours(chart: { Start: number; Width: number; Points: unknown[] }, now: boolean) {
   const from = chart.Start * 1000;
   const span = chart.Width * chart.Points.length * 1000;
+  const step = intervals.find((s) => span / s <= 7.2);
   const at = new Date(from);
-  const [text, next] =
-    span > 2 * 86400_000
-      ? [day, () => at.setDate(at.getDate() + 1)]
-      : span > 7200_000
-        ? [clock, () => at.setHours(at.getHours() + 4)]
-        : [clock, () => at.setMinutes(at.getMinutes() + 10)];
-  if (text === day) at.setHours(0, 0, 0, 0);
-  else if (span > 7200_000) at.setHours(at.getHours() - (at.getHours() % 4), 0, 0, 0);
-  else at.setMinutes(at.getMinutes() - (at.getMinutes() % 10), 0, 0);
+  at.setHours(0, 0, 0, 0);
+  if (step) at.setTime(at.getTime() + Math.floor((from - at.getTime()) / step) * step);
+  const days = Math.ceil(span / (7.5 * 86400_000));
   const found: { left: number; text: string }[] = [];
-  for (; at.getTime() < from + span; next()) {
+  while (at.getTime() < from + span) {
     const left = (100 * (at.getTime() - from)) / span;
-    if (left > 6 && left < 92) found.push({ left, text: text(at) });
+    // Over more than a day, midnight says which day begins.
+    const date = !step || (span > 36 * 60 * minute && !at.getHours() && !at.getMinutes());
+    if (left > 6 && left < (now ? 92 : 96)) found.push({ left, text: date ? day(at) : clock(at) });
+    if (step && step < 120 * minute) at.setTime(at.getTime() + step);
+    else if (step) at.setHours(at.getHours() + step / (60 * minute));
+    else at.setDate(at.getDate() + days);
   }
   return found;
 }
@@ -96,23 +104,25 @@ type Series = {
 };
 
 // Follows a poll. The last range stays, dimmed, until the next one is there.
-function useSeries<T>(node: NodeInfo, what: string, seconds: string, big: boolean) {
+function useSeries<T>(node: NodeInfo, what: string, wanted: string, big: boolean) {
   const phone = useMedia("(max-width: 639px)");
-  const step = steps[seconds]?.[big && !phone ? 1 : 0] ?? 0;
+  const step = widthOf(parseRange(wanted).seconds, big && !phone ? 340 : 90);
   const { data: fresh, error } = usePoll<T>(
-    `${node.ID}/${what}?seconds=${seconds}&step=${step}`,
-    every(seconds),
+    `${node.ID}/${what}?${queryOf(wanted)}&step=${step}`,
+    every(wanted),
+    false,
+    60_000,
   );
   const kept = useRef<{ range: string; data: T }>(undefined);
-  if (fresh) kept.current = { range: seconds, data: fresh };
+  if (fresh) kept.current = { range: wanted, data: fresh };
   return { ...kept.current, busy: !fresh && !!kept.current, failed: !!error && !fresh };
 }
 
-export function TrafficChart({ node, seconds, big = false }: { node: NodeInfo; seconds: string; big?: boolean }) {
-  const { data, range, busy, failed } = useSeries<Chart>(node, "history", seconds, big);
+export function TrafficChart({ node, range: wanted, big = false }: { node: NodeInfo; range: string; big?: boolean }) {
+  const { data, range, busy, failed } = useSeries<Chart>(node, "history", wanted, big);
   if (failed)
     return <p className="notice">Couldn’t load traffic history. Retrying…</p>;
-  const live = node.Online && node.Status?.trafficAvailable;
+  const live = node.Online && node.Status?.trafficAvailable && !isPast(wanted);
   return (
     <Plot
       label="Sent (TX) and received (RX) rates."
@@ -131,8 +141,8 @@ export function TrafficChart({ node, seconds, big = false }: { node: NodeInfo; s
   );
 }
 
-export function ConnectionsChart({ node, seconds, big = false }: { node: NodeInfo; seconds: string; big?: boolean }) {
-  const { data, range, busy, failed } = useSeries<Openings>(node, "openings", seconds, big);
+export function ConnectionsChart({ node, range: wanted, big = false }: { node: NodeInfo; range: string; big?: boolean }) {
+  const { data, range, busy, failed } = useSeries<Openings>(node, "openings", wanted, big);
   const series = useMemo(
     () =>
       data && {
@@ -142,11 +152,11 @@ export function ConnectionsChart({ node, seconds, big = false }: { node: NodeInf
         Points: data.Points.map((n, i) => {
           const at = data.Start + i * data.Width;
           const covered =
-            Math.min(data.End + 1, at + data.Width) - Math.max(data.End + 1 - Number(range), at);
+            Math.min(data.End + 1, at + data.Width) - Math.max(data.From, at);
           return { opened: (n * 60) / covered, samples: covered * 2 < data.Width ? 0 : 1 };
         }),
       },
-    [data, range],
+    [data],
   );
   if (failed)
     return <p className="notice">Couldn’t load connection history. Retrying…</p>;
@@ -166,7 +176,7 @@ export function ConnectionsChart({ node, seconds, big = false }: { node: NodeInf
           by: "opened",
           name: "Opened",
           total: data ? whole(data.Total) : "—",
-          now: node.Online ? whole(node.Status?.connectionsIn ?? 0) + " open" : "",
+          now: node.Online && !isPast(wanted) ? whole(node.Status?.connectionsIn ?? 0) + " open" : "",
         },
       ]}
     />
@@ -194,7 +204,21 @@ function Plot({
   tick: (n: number) => string;
   lines: Line[];
 }) {
+  const { setRange } = useAudit();
   const [cursor, point] = useState<number | null>(null);
+  // The part being dragged over, in seconds. A finger also reads values that
+  // way, so it is asked first; a mouse zooms when it lets go.
+  const [part, select] = useState<{ from: number; to: number; ask?: boolean }>();
+  const press = useRef<{ x: number; at: number; mouse: boolean }>(undefined);
+  const dismissed = useRef(false);
+  const plot = useRef<HTMLDivElement>(null);
+  const asking = !!part?.ask;
+  useEffect(() => {
+    if (!asking) return;
+    const away = (e: Event) => plot.current?.contains(e.target as Node) || select(undefined);
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [asking]);
   const fade = useId();
   const [only, focus] = useState<string>();
   const points = data?.Points ?? [];
@@ -210,13 +234,24 @@ function Plot({
   const { max } = scale.current;
   const last = points.length - 1;
   const at = cursor === null ? undefined : points[cursor];
+  const { seconds, to: fixed } = parseRange(range);
+  const start = (data?.Start ?? 0) * 1000;
+  const recent = seconds <= 6 * 3600 && new Date(start).toDateString() === new Date().toDateString();
+  const zoomable = range !== "60" && !!data;
+  const zoom = ({ from, to }: { from: number; to: number }) => {
+    select(undefined);
+    point(null);
+    // At least a minute, and nothing that is still to come.
+    const end = Math.min(Math.max(to, from + 60), Math.ceil(Date.now() / 1000));
+    setRange(between(Math.min(from, end - 60) * 1000, end * 1000));
+  };
   const when = (i: number) => {
     const [a, b] = [i, i + 1].map(
       (n) => new Date(((data?.Start ?? 0) + (data?.Width ?? 1) * n) * 1000),
     );
     return (data?.Width ?? 0) < 60
       ? clock(a) + ":" + two(a.getSeconds())
-      : (range === "3600" ? "" : day(a) + ", ") + clock(a) + "–" + clock(b);
+      : (recent ? "" : day(a) + ", ") + clock(a) + "–" + clock(b);
   };
   // Unsampled time leaves a gap, so each series is one or more runs.
   const runs = (by: string) => {
@@ -239,10 +274,41 @@ function Plot({
     if (last < 1) return;
     const box = e.currentTarget.getBoundingClientRect();
     const i = Math.floor((points.length * (e.clientX - box.left)) / box.width);
-    point(Math.max(0, Math.min(last, i)));
+    const here = Math.max(0, Math.min(last, i));
+    point(here);
+    return here;
+  };
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    const here = inspect(e);
+    const mouse = e.pointerType === "mouse";
+    if (here === undefined || !zoomable || e.button || !data) return;
+    dismissed.current = !!part;
+    press.current = { x: e.clientX, at: data.Start + here * data.Width, mouse };
+    select(undefined);
+    // So that it goes on beside the chart, and ends there too.
+    if (mouse) e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    const here = inspect(e);
+    const p = press.current;
+    if (here === undefined || !p || !data || (!part && Math.abs(e.clientX - p.x) <= 8)) return;
+    const now = data.Start + here * data.Width;
+    select({ from: Math.min(p.at, now), to: Math.max(p.at, now) + data.Width });
+  };
+  const up = () => {
+    const p = press.current;
+    press.current = undefined;
+    if (!part || !p) return;
+    if (p.mouse) zoom(part);
+    else select({ ...part, ask: true });
+  };
+  const cancel = () => {
+    press.current = undefined;
+    point(null);
+    select(undefined);
   };
   const step = (e: KeyboardEvent) => {
-    if (e.key === "Escape") return point(null);
+    if (e.key === "Escape") return cancel();
     const to = {
       ArrowLeft: (cursor ?? last + 1) - 1,
       ArrowRight: (cursor ?? last) + 1,
@@ -253,6 +319,9 @@ function Plot({
     e.preventDefault();
     point(Math.max(0, Math.min(last, to)));
   };
+  const percent = (time: number) =>
+    data ? Math.max(0, Math.min(100, (100 * (time - data.Start)) / (data.Width * points.length))) : 0;
+  const selecting = part && press.current?.mouse;
   const sampled = points.some((p) => p.samples);
   return (
     <figure className={`plot${busy ? " busy" : ""}${big ? " big" : ""}`}>
@@ -285,6 +354,7 @@ function Plot({
       </figcaption>
       <div
         className="plot-area"
+        ref={plot}
         tabIndex={data ? 0 : undefined}
         role="img"
         aria-label={
@@ -292,10 +362,13 @@ function Plot({
             ? `${when(cursor!)}: ${shown.map((s) => `${s.name} ${format(at[s.by], cursor!)}`).join(", ")}`
             : label + " Use the arrow keys to read values."
         }
-        onPointerDown={inspect}
-        onPointerMove={inspect}
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
         onPointerLeave={() => point(null)}
-        onPointerCancel={() => point(null)}
+        onPointerCancel={cancel}
+        // A tap beside the part puts it away and does nothing else.
+        onClick={(e) => dismissed.current && e.stopPropagation()}
         onKeyDown={step}
         onBlur={() => point(null)}
       >
@@ -322,7 +395,25 @@ function Plot({
             ))}
           </svg>
         )}
-        {data && !sampled && <span className="no-samples">No samples yet</span>}
+        {data && !sampled && <span className="no-samples">{fixed ? "No samples" : "No samples yet"}</span>}
+        {part && (
+          <div
+            className="part"
+            style={{ left: percent(part.from) + "%", right: 100 - percent(part.to) + "%" }}
+          />
+        )}
+        {part?.ask && (
+          <Button
+            size="sm"
+            className="zoom"
+            style={{ "--x": (percent(part.from) + percent(part.to)) / 2 + "%" } as CSSProperties}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => (e.stopPropagation(), zoom(part))}
+          >
+            <ZoomIn />
+            {spanName(part.from * 1000, part.to * 1000)}
+          </Button>
+        )}
         {at && cursor !== null && (
           <div className="scrub" style={{ "--x": (100 * (cursor + 0.5)) / points.length + "%" } as CSSProperties}>
             <i className="cursor" />
@@ -331,8 +422,10 @@ function Plot({
                 <i key={by} className={"cursor-dot series " + by} style={{ top: 100 * (1 - at[by] / max) + "%" }} />
               ))}
             <div className={cursor > last / 2 ? "at before" : "at"} aria-hidden>
-              <b>{when(cursor)}</b>
-              {at.samples > 0
+              <b>{selecting ? spanName(part.from * 1000, part.to * 1000) : when(cursor)}</b>
+              {selecting
+                ? duration((part.to - part.from) * 1000)
+                : at.samples > 0
                 ? shown.map((s) => (
                     <span key={s.by} className={"series " + s.by}>
                       {s.name}
@@ -348,10 +441,10 @@ function Plot({
         {range === "60" && <span>1 min ago</span>}
         {data &&
           range !== "60" &&
-          hours(data).map((t) => (
-            <span key={t.text} className={t.left > 78 ? "mark-at late" : "mark-at"} style={{ left: t.left + "%" }}>{t.text}</span>
+          hours(data, !fixed).map((t) => (
+            <span key={t.left} className={!fixed && t.left > 78 ? "mark-at late" : "mark-at"} style={{ left: t.left + "%" }}>{t.text}</span>
           ))}
-        <span>Now</span>
+        <span>{!fixed && "Now"}</span>
       </div>
     </figure>
   );

@@ -1,19 +1,21 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { ranges, useAudit } from "../data";
+import { useAudit } from "../data";
 import { amount, type Bundle, type Summary } from "../flows";
 import { clock, count, duration } from "../format";
 import { useNames, useStored } from "../hooks";
+import { ago, parseRange, stamp } from "../range";
 import { link } from "../route";
-import { Empty, Segmented } from "./controls";
+import { Empty } from "./controls";
 
 type Span = { from: number; to: number };
-// How many connections opened in each slice of a time span.
+// How many connections opened in each slice of a time span. Those that were
+// open before it are in none, or the first one would hold them all.
 function sliced(flows: Bundle[], { from, to }: Span, slices: number) {
   const all = new Array<number>(slices).fill(0);
   for (const f of flows) {
-    const at = Math.max(0, (f.Started - from) / (to - from || 1));
-    all[Math.min(slices - 1, Math.floor(at * slices))] += f.N ?? 1;
+    const at = (f.Started - from) / (to - from || 1);
+    if (at >= 0) all[Math.min(slices - 1, Math.floor(at * slices))] += f.N ?? 1;
   }
   return all;
 }
@@ -60,25 +62,13 @@ export function Lane({
 }
 
 export function RangeAxis() {
-  const { range } = useAudit();
-  const label = ranges.find((r) => r.value === range)?.label;
+  const { range, from, to } = useAudit();
+  const fixed = parseRange(range).to;
   return (
     <span className="strip-axis">
-      <span>{label} ago</span>
-      <span>Now</span>
+      <span>{fixed ? stamp(from) : ago(parseRange(range).seconds)}</span>
+      <span>{fixed ? stamp(to) : "Now"}</span>
     </span>
-  );
-}
-
-export function RangePicker() {
-  const { wanted, setRange, node } = useAudit();
-  return (
-    <Segmented
-      label="Time range"
-      value={wanted}
-      options={ranges.filter((r) => Number(r.value) <= node.RetentionDays * 86400)}
-      onChange={setRange}
-    />
   );
 }
 

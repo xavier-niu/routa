@@ -59,7 +59,7 @@ export type Chart = {
   Start: number;
   Width: number;
 };
-export type Openings = { Points: number[]; Total: number; Start: number; Width: number; End: number };
+export type Openings = { Points: number[]; Total: number; Start: number; Width: number; From: number; End: number };
 export const date = (ms: number) =>
   new Date(ms).toLocaleString(undefined, {
     month: "short",
@@ -72,7 +72,7 @@ export const date = (ms: number) =>
 // When a device was last active, kept longer than its connections.
 export type Known = { Address: string; Last: number };
 
-export function usePoll<T>(path: string, delay = 2000, paused = false) {
+export function usePoll<T>(path: string, delay = 2000, paused = false, timeout = 12_000) {
   const [value, set] = useState<{ path: string; data?: T; error?: boolean }>({
     path,
   });
@@ -80,15 +80,18 @@ export function usePoll<T>(path: string, delay = 2000, paused = false) {
     let stopped = false,
       timer: number;
     const read = async () => {
+      // Sooner than usual when there is nothing to show yet.
+      let wait = Math.min(delay, 10_000);
       if (!document.hidden && !paused) {
         try {
           const r = await fetch("/api/" + path, {
-            signal: AbortSignal.timeout(12000),
+            signal: AbortSignal.timeout(timeout),
           });
           if (r.status === 401) window.dispatchEvent(new Event("signed-out"));
           if (!r.ok) throw Error();
           const data = await r.json();
           if (!stopped) set({ path, data });
+          wait = delay;
         } catch {
           if (!stopped)
             set((old) => ({
@@ -98,14 +101,14 @@ export function usePoll<T>(path: string, delay = 2000, paused = false) {
             }));
         }
       }
-      if (!stopped) timer = window.setTimeout(read, delay);
+      if (!stopped) timer = window.setTimeout(read, wait);
     };
     read();
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [path, delay, paused]);
+  }, [path, delay, paused, timeout]);
   return value.path === path ? value : { path };
 }
 export async function control(id: string, body: Record<string, string>) {

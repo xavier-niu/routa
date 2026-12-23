@@ -6,6 +6,7 @@ import { useAudit } from "../data";
 import { amount as amountOf, groupBy, quiet, valueOf, type Bundle, type Summary } from "../flows";
 import { bytes, clock, count } from "../format";
 import { useMedia, useNames } from "../hooks";
+import { parseRange } from "../range";
 import { link } from "../route";
 import { DeviceName, RangeAxis } from "./audit";
 import { Segmented } from "./controls";
@@ -472,30 +473,50 @@ export function Paths() {
 
 // When each device is busy, one square per hour. A day is one row per device,
 // a week is a small calendar for each. One scale for all, so they compare.
-const hourMs = 3600_000;
 const two = (n: number) => String(n).padStart(2, "0");
 const dayName = (t: number) =>
   new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 type Square = { start: number; end: number; all: number };
 
+// The squares of one line, about thirty for any range: minutes for an hour, clock
+// hours for a day, quarters of a day for a week, days for a month.
+const squareSteps = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 1440];
+function squaresOf(range: string, from: number, to: number) {
+  const { seconds, to: fixed } = parseRange(range);
+  const minutes = squareSteps.find((m) => seconds / 60 / m <= 31) ?? 1440;
+  const step = minutes * 60_000;
+  const midnight = (t: number, days = 0) => {
+    const d = new Date(t);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
+  };
+  const floor = (t: number) => midnight(t) + Math.floor((t - midnight(t)) / step) * step;
+  const quarters = minutes === 360, days = minutes === 1440;
+  // Whole days where a day is a group. Else as many as fit, with the current
+  // one as the last.
+  const whole = Math.round((seconds * 1000) / step);
+  const first = quarters || days
+    ? fixed ? midnight(from) : midnight(to, 1 - Math.round(seconds / 86400))
+    : fixed ? floor(from) : floor(to) - (whole - 1) * step;
+  const end = quarters ? midnight(to - 1, 1) : to;
+  const starts: number[] = [];
+  for (let t = first; t < end; ) {
+    starts.push(t);
+    const d = new Date(t);
+    // Through the clock, as a day can have 23 or 25 hours.
+    t = minutes < 120 ? t + step : new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes() + minutes).getTime();
+  }
+  return { starts, step, minutes, quarters, days };
+}
+
 export function Rhythm() {
-  const { flows, offline, to, range, oldest } = useAudit();
+  const { flows, offline, from, to, range, oldest } = useAudit();
   const { on, note } = useNote();
   const [ref, width] = useWidth<HTMLDivElement>();
   const [open, toggle] = useState(false);
   // Names go above where there is no room beside the squares.
   const stacked = width < 540;
   const wide = useMedia("(min-width: 961px)");
-  const week = range === "604800", minutes = range === "3600";
-  // One line per device: 24 clock hours, 7 days in quarters, or an hour in steps
-  // of two minutes.
-  const step = minutes ? 120_000 : week ? 6 * hourMs : hourMs;
-  const now = new Date(to);
-  const starts = week
-    ? Array.from({ length: 28 }, (_, i) =>
-        new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + Math.floor(i / 4), (i % 4) * 6).getTime(),
-      )
-    : Array.from({ length: minutes ? 30 : 24 }, (_, i, n = minutes ? 30 : 24) => (Math.floor(to / step) - n + 1 + i) * step);
+  const { starts, step, minutes, quarters, days } = useMemo(() => squaresOf(range, from, to), [range, from, to]);
   const devices = [
     ...groupBy(flows, "device").sort((a, b) => b.count - a.count),
     ...offline.map(quiet),
@@ -504,17 +525,20 @@ export function Rhythm() {
   // to read; the rest are on the Devices page.
   const listed = useMemo(() => devices.slice(0, 20).map((d) => {
     const squares = new Map<number, Square>(
-      starts.map((t) => [t, { start: t, end: t + step, all: 0 }]),
+      starts.map((t, i) => [t, { start: t, end: starts[i + 1] ?? t + step, all: 0 }]),
     );
     for (const f of d.flows) {
-      const at = new Date(f.Started);
-      if (minutes) at.setMinutes(at.getMinutes() & ~1, 0, 0);
-      else at.setHours(week ? at.getHours() - (at.getHours() % 6) : at.getHours(), 0, 0, 0);
-      const s = squares.get(at.getTime());
+      let low = 0, high = starts.length - 1;
+      while (low < high) {
+        const mid = (low + high + 1) >> 1;
+        if (starts[mid] <= f.Started) low = mid;
+        else high = mid - 1;
+      }
+      const s = f.Started >= starts[0] ? squares.get(starts[low]) : undefined;
       if (s) s.all += f.N ?? 1;
     }
     return { name: d.name, squares };
-  }), [flows, offline, to, range]);
+  }), [flows, offline, starts]);
   const peak = Math.max(1, ...listed.flatMap((d) => [...d.squares.values()].map((s) => s.all)));
   // One more than fits is shown rather than folded: the button is as tall.
   const first = wide ? 10 : 5;
@@ -522,6 +546,8 @@ export function Rhythm() {
   const shown = open || !folds ? listed : listed.slice(0, first);
   const level = (n: number) => (n ? Math.ceil(4 * Math.sqrt(n / peak)) : 0);
   const time = (t: number) => two(new Date(t).getHours()) + ":" + two(new Date(t).getMinutes());
+  const when = (s: Square) =>
+    days ? dayName(s.start) : `${dayName(s.start)}, ${time(s.start)}–${time(s.end)}`;
   const square = (s: Square, style?: CSSProperties) =>
     s.start > to ? (
       <i key={s.start} className="later" style={style} />
@@ -533,7 +559,7 @@ export function Rhythm() {
         style={style}
         {...on(
           <>
-            <b>{dayName(s.start)}, {time(s.start)}–{time(s.end)}</b>
+            <b>{when(s)}</b>
             <span>Too long ago to be counted here</span>
           </>,
         )}
@@ -545,29 +571,35 @@ export function Rhythm() {
         style={style}
         {...on(
           <>
-            <b>{dayName(s.start)}, {time(s.start)}–{time(s.end)}</b>
+            <b>{when(s)}</b>
             <span>{count(s.all, "connection")}</span>
           </>,
         )}
       />
     );
-  const label = (t: number, i: number) =>
-    week
-      ? i % 4 === 0 && (stacked ? new Date(t).toLocaleDateString(undefined, { weekday: "short" }) : dayName(t))
-      : minutes
-        ? i < 27 && new Date(t).getMinutes() % 10 === 0 && time(t)
-        : (starts.length - 1 - i) % 3 === 0 && two(new Date(t).getHours());
-  // A week leaves a little more room between days.
+  // Minutes between two labels, for each length of a square.
+  const apart = { 1: 5, 2: 10, 5: 30, 10: 30, 15: 60, 30: 120, 120: 360, 180: 720 }[minutes] ?? 0;
+  const label = (t: number, i: number) => {
+    const d = new Date(t);
+    if (quarters)
+      return i % 4 === 0 && (stacked ? d.toLocaleDateString(undefined, { weekday: "short" }) : dayName(t));
+    if (days) return i % 5 === 0 && starts.length - i > 4 && dayName(t);
+    if (minutes === 60) return (starts.length - 1 - i) % 3 === 0 && two(d.getHours());
+    // Clear of the end, or the text would stick out.
+    return (starts.length - i > 3 || starts.length < 5) && (d.getHours() * 60 + d.getMinutes()) % apart === 0 && time(t);
+  };
+  // Quarters leave a little more room between days.
+  const groups = Math.ceil(starts.length / 4);
   const line = {
-    gridTemplateColumns: week
-      ? `repeat(7, ${"var(--cell) ".repeat(4)} 2px)`
+    gridTemplateColumns: quarters
+      ? `repeat(${groups}, ${"var(--cell) ".repeat(4)} 2px)`
       : `repeat(${starts.length}, var(--cell))`,
   };
   // As large as the card allows beside the names and totals.
   const gap = stacked ? 2 : 4;
-  const taken = (week ? 34 * gap + 14 : (starts.length - 1) * gap) + (stacked ? 0 : 256);
+  const taken = (quarters ? (starts.length + groups - 1) * gap + 2 * groups : (starts.length - 1) * gap) + (stacked ? 0 : 256);
   const cell = Math.max(6, Math.min(22, Math.floor((10 * (width - taken)) / starts.length) / 10));
-  const spot = (i: number) => (week ? { gridColumn: i + 1 + Math.floor(i / 4) } : undefined);
+  const spot = (i: number) => (quarters ? { gridColumn: i + 1 + Math.floor(i / 4) } : undefined);
   return (
     <section className="panel">
       <header className="section-head">
@@ -592,7 +624,7 @@ export function Rhythm() {
               </li>
             );
           })}
-          <li className={minutes || week ? "axis from" : "axis"} aria-hidden>
+          <li className={minutes === 60 ? "axis" : "axis from"} aria-hidden>
             <span className="squares" style={line}>
               {starts.map((t, i) => <span key={t} style={spot(i)}>{label(t, i)}</span>)}
             </span>
@@ -631,7 +663,8 @@ export function DeviceBars({ flows }: { flows: Bundle[] }) {
   const others = ranked.length - shown.length;
   const bars = Array.from({ length: slices }, () => new Array<number>(shown.length + 1).fill(0));
   for (const f of flows) {
-    const i = Math.min(slices - 1, Math.max(0, Math.floor((f.Started - from) / step)));
+    if (f.Started < from) continue; // else all of these were in the first bar
+    const i = Math.min(slices - 1, Math.floor((f.Started - from) / step));
     const k = shown.indexOf(f.device);
     bars[i][k < 0 ? shown.length : k] += f.N ?? 1;
   }
