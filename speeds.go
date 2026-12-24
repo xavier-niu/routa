@@ -28,9 +28,8 @@ type second struct {
 const (
 	// Over this long, as single seconds jump about.
 	speedSpan = 3 * time.Second
-	// The last minute of a device, in steps.
-	speedStep  = 5 * time.Second
-	speedSteps = 12
+	// The gauges of all devices end above the fastest of this time.
+	speedMinute = time.Minute
 )
 
 func (s *speeds) add(batch *pb.ConnectionEvents, now time.Time) {
@@ -42,7 +41,7 @@ func (s *speeds) add(batch *pb.ConnectionEvents, now time.Time) {
 		s.open = map[string]*transfer{}
 	}
 	s.connections = since(s.connections, now.Add(-speedSpan-2*time.Second))
-	s.devices = since(s.devices, now.Add(-(speedSteps+2)*speedStep))
+	s.devices = since(s.devices, now.Add(-speedMinute-2*time.Second))
 	connections, devices := map[string][2]int64{}, map[string][2]int64{}
 	count := func(id string, up, down int64) {
 		up, down = max(0, up), max(0, down)
@@ -142,38 +141,18 @@ func (s *speeds) ofConnections(now time.Time) map[string][2]int64 {
 	return rates(s.connections, to.Add(-speedSpan), to)
 }
 
-type deviceSpeed struct {
-	Now      [2]int64 // up and down
-	Up, Down []int64  // of each step, oldest first
-}
-
 type deviceSpeeds struct {
-	Start, Step int64 // in seconds
-	Devices     map[string]*deviceSpeed
+	Peak    int64               // the most any device reached in the last minute, up or down
+	Devices map[string][2]int64 // up and down, now
 }
 
-// The steps are whole and by the clock, so each keeps its value as it moves on.
 func (s *speeds) ofDevices(now time.Time) deviceSpeeds {
 	to := now.Add(-time.Second)
-	end := to.Truncate(speedStep)
-	start := end.Add(-speedSteps * speedStep)
-	v := deviceSpeeds{start.Unix(), int64(speedStep / time.Second), map[string]*deviceSpeed{}}
-	of := func(name string) *deviceSpeed {
-		d := v.Devices[name]
-		if d == nil {
-			d = &deviceSpeed{Up: make([]int64, speedSteps), Down: make([]int64, speedSteps)}
-			v.Devices[name] = d
-		}
-		return d
-	}
-	for name, r := range rates(s.devices, to.Add(-speedSpan), to) {
-		of(name).Now = r
-	}
-	for i := range speedSteps {
-		from := start.Add(time.Duration(i) * speedStep)
-		for name, r := range rates(s.devices, from, from.Add(speedStep)) {
-			d := of(name)
-			d.Up[i], d.Down[i] = r[0], r[1]
+	v := deviceSpeeds{Devices: rates(s.devices, to.Add(-speedSpan), to)}
+	for i := range speedMinute / speedSpan {
+		end := to.Add(-i * speedSpan)
+		for _, r := range rates(s.devices, end.Add(-speedSpan), end) {
+			v.Peak = max(v.Peak, r[0], r[1])
 		}
 	}
 	return v

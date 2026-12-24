@@ -1372,12 +1372,27 @@ i.down {
 .rate small {
   font-size: inherit;
 }
-.rhythm .minute {
+/* A meter with marks, cut out of a bar that is filled up to the speed. */
+.rhythm .gauge,
+.rhythm .ends {
+  width: calc(var(--marks) * (var(--mark) + 2px) - 2px);
+}
+.gauge {
+  height: 12px;
+  background: var(--fill);
+  mask: repeating-linear-gradient(90deg, #000 0 var(--mark), transparent 0 calc(var(--mark) + 2px));
+}
+.gauge > i {
+  display: block;
+  height: 100%;
+  background: var(--hue, var(--download));
+}
+.rhythm .ends {
   display: flex;
   justify-content: space-between;
   grid-column: 3;
 }
-.rhythm .minute.down {
+.rhythm .ends.down {
   grid-column: 5;
 }
 /* Beside the name there is only room for the numbers, with one unit. */
@@ -1396,26 +1411,13 @@ i.down {
 .stacked .rate.down {
   grid-column: 4;
 }
-.fast.stacked .squares,
-.fast.stacked .minute {
+.fast.stacked .gauge,
+.fast.stacked .ends {
   grid-row: 2;
   grid-column: 1 / -1;
-  width: calc(12 * var(--cell) + 22px);
 }
 .fast.stacked .down:not(.rate) {
   justify-self: end;
-}
-.scale.steps {
-  gap: 10px;
-}
-.scale.steps span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.scale.steps i {
-  width: min(var(--cell), 14px);
-  margin: 0;
 }
 .rhythm .scale {
   display: flex;
@@ -3331,6 +3333,9 @@ button.tile:disabled {
   }
   .rail {
     transition: transform 0.2s ease-out;
+  }
+  .gauge > i {
+    transition: width 0.4s ease-out;
   }
   .animate-spin {
     animation: spin 1s linear infinite;

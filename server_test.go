@@ -610,31 +610,23 @@ func TestDeviceSpeeds(t *testing.T) {
 		}
 		s.add(&pb.ConnectionEvents{Events: events}, start.Add(time.Duration(i)*time.Second))
 	}
-	for ms := range 10 {
-		v := s.ofDevices(start.Add(90*time.Second + time.Duration(ms*100)*time.Millisecond))
-		a := v.Devices["10.0.0.1"]
-		if len(v.Devices) != 3 || a == nil || a.Now != [2]int64{120, 1000} || v.Start%5 != 0 || v.Step != 5 {
-			t.Fatalf("%+v %+v", v, a)
+	at := func(ms int) deviceSpeeds {
+		return s.ofDevices(start.Add(90*time.Second + time.Duration(ms)*time.Millisecond))
+	}
+	for ms := 0; ms < 1000; ms += 100 {
+		v := at(ms)
+		if len(v.Devices) != 1 || v.Devices["10.0.0.1"] != [2]int64{120, 1000} {
+			t.Fatalf("not steady: %+v", v)
 		}
-		for i := range a.Up {
-			if len(a.Up) != 12 || a.Up[i] != 120 || a.Down[i] != 1000 {
-				t.Fatalf("not steady: %+v", a)
-			}
-		}
-		sum := func(list []int64) (n int64) {
-			for _, x := range list {
-				n += x * v.Step
-			}
-			return n
-		}
-		if b := v.Devices["10.0.0.2"]; b == nil || sum(b.Up) != 500 || sum(b.Down) != 5000 || b.Now != [2]int64{} {
-			t.Fatalf("short connection: %+v", b)
-		}
-		if c := v.Devices["fd7a::1"]; c == nil || sum(c.Up) != 50 {
-			t.Fatalf("last bytes: %+v", c)
+		// The short connection of ten seconds ago, over up to three seconds.
+		if v.Peak < 5000/3 || v.Peak > 5000 {
+			t.Fatalf("peak %d", v.Peak)
 		}
 	}
-	if len(s.open) != 2 || len(s.devices) > 72 {
+	if v := s.ofDevices(start.Add(81500 * time.Millisecond)); v.Devices["10.0.0.2"][1] == 0 || v.Devices["fd7a::1"][0] == 0 {
+		t.Fatalf("last bytes: %+v", v)
+	}
+	if len(s.open) != 2 || len(s.devices) > 63 {
 		t.Fatalf("kept %d connections, %d seconds", len(s.open), len(s.devices))
 	}
 }

@@ -169,8 +169,8 @@ decryption of instance secrets and model keys.
 
 Overview shows the traffic, the path it takes from device to rule to outbound,
 when each device was active, and how the policy groups share it. Activity
-switches to real-time speed: what each device sends and receives in Mb/s, now
-and over the last minute, which is not recorded. Point at a
+switches to real-time speed: a gauge each for what a device sends and receives
+in Mb/s, all on one scale. This is not recorded. Point at a
 device, rule or outbound to follow its traffic all the way; select it to open
 the connections behind it. The charts, Devices and Sites count every connection in
 the chosen range, and every open one however long ago it started. The server

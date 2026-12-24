@@ -515,78 +515,65 @@ const modes = [
 ] as const;
 
 type DeviceSpeeds = {
-  Start: number;
-  Step: number;
-  Devices: Record<string, { Now: [up: number, down: number]; Up: number[]; Down: number[] }>;
+  Peak: number;
+  Devices: Record<string, [up: number, down: number]>;
 };
-// Squares per minute and direction, as the server counts them.
-const speedSteps = 12;
 const directions = [
   { by: "up", name: "TX" },
   { by: "down", name: "RX" },
 ] as const;
-// Each shade starts at ten times the last, so that a video and a large download
-// differ, and a square keeps its shade when another device gets faster.
-const shades = ["0", "<1", "1", "10", "100"];
-const shadeOf = (bytes: number) => {
-  const n = megabits(bytes);
-  return n < 0.005 ? 0 : n < 1 ? 1 : n < 10 ? 2 : n < 100 ? 3 : 4;
+const marks = 20; // on a gauge
+// The end of a gauge in Mb/s: 1, 2, 5, 10, 20, 50 and so on.
+const gaugeEnd = (peak: number) => {
+  let end = 1;
+  for (let i = 0; end < peak; i++) end *= i % 3 === 1 ? 2.5 : 2;
+  return end;
 };
 
-// How fast each device sends and receives: the last minute, and now.
+// How fast each device sends and receives now. All gauges end at the same speed,
+// above the fastest of the last minute, so they compare and seldom change scale.
 function DeviceRates({ node, names }: { node: string; names: string[] }) {
-  const { data, error } = usePoll<DeviceSpeeds>(node + "/speeds/devices", 2000);
-  const { on, note } = useNote();
-  const start = data?.Start ?? 0, step = data?.Step ?? 5;
-  const at = (i: number) => new Date((start + i * step) * 1000).toLocaleTimeString("en-GB");
-  const line = { gridTemplateColumns: `repeat(${speedSteps}, var(--cell))` };
+  const { data: read, error } = usePoll<DeviceSpeeds>(node + "/speeds/devices", 2000);
+  const data = error ? undefined : read;
+  const most = gaugeEnd(megabits(data?.Peak ?? 0));
   return (
-    <>
-      <ol>
-        {names.map((name) => {
-          const d = data?.Devices[name];
-          return (
-            <li key={name}>
-              <ActiveDot ip={name} />
-              <a href={link("Devices", { key: name })}><DeviceName ip={name} /></a>
-              {directions.map((w, k) => {
-                const now = error || !data ? "–" : mbps(d?.Now[k] ?? 0);
-                return (
-                  <Fragment key={w.by}>
-                    <span className={"squares cells " + w.by} style={line} role="img" aria-label={`${w.name} in the last minute`}>
-                      {Array.from({ length: speedSteps }, (_, i) => {
-                        const n = d?.[k ? "Down" : "Up"][i] ?? 0;
-                        return (
-                          <i
-                            key={start + i * step}
-                            className={"l" + shadeOf(n)}
-                            {...on(
-                              <>
-                                <b>{at(i)}–{at(i + 1)}</b>
-                                <span>{w.name} {mbps(n)} Mb/s</span>
-                              </>,
-                            )}
-                          />
-                        );
-                      })}
-                    </span>
-                    <span className={"rate " + w.by}>
-                      {w.name} <b>{now}</b> <small>Mb/s</small>
-                    </span>
-                  </Fragment>
-                );
-              })}
-            </li>
-          );
-        })}
-        <li className="axis" aria-hidden>
-          {directions.map((w) => (
-            <span key={w.by} className={"minute " + w.by}><span>1 min ago</span><span>Now</span></span>
-          ))}
+    <ol>
+      {names.map((name) => (
+        <li key={name}>
+          <ActiveDot ip={name} />
+          <a href={link("Devices", { key: name })}><DeviceName ip={name} /></a>
+          {directions.map((w, k) => {
+            const now = data?.Devices[name]?.[k] ?? 0;
+            const part = Math.min(1, megabits(now) / most);
+            const told = data ? mbps(now) : "–";
+            return (
+              <Fragment key={w.by}>
+                <span
+                  className={"gauge " + w.by}
+                  role="meter"
+                  aria-label={w.name}
+                  aria-valuemin={0}
+                  aria-valuemax={most}
+                  aria-valuenow={part * most}
+                  aria-valuetext={told + " Mb/s"}
+                >
+                  {/* What moves at all can be seen. */}
+                  <i style={{ width: told === "0" || !data ? 0 : `max(2px, ${part * 100}%)` }} />
+                </span>
+                <span className={"rate " + w.by}>
+                  {w.name} <b>{told}</b> <small>Mb/s</small>
+                </span>
+              </Fragment>
+            );
+          })}
         </li>
-      </ol>
-      {note}
-    </>
+      ))}
+      <li className="axis" aria-hidden>
+        {directions.map((w) => (
+          <span key={w.by} className={"ends " + w.by}><span>0</span><span>{data && most}</span></span>
+        ))}
+      </li>
+    </ol>
   );
 }
 
@@ -680,12 +667,11 @@ export function Rhythm() {
       : `repeat(${starts.length}, var(--cell))`,
   };
   // As large as the card allows beside the names and totals.
-  const tight = stacked || (fast && width < 740);
-  const gap = tight ? 2 : 4;
+  const gap = stacked ? 2 : 4;
   const taken = (quarters ? (starts.length + groups - 1) * gap + 2 * groups : (starts.length - 1) * gap) + (stacked ? 0 : 256);
-  const squares = fast ? 2 * speedSteps : starts.length;
-  const room = width - (!fast ? taken : 2 * (speedSteps - 1) * gap + (stacked ? 16 : 384));
-  const cell = Math.max(6, Math.min(22, Math.floor((10 * room) / squares) / 10));
+  const cell = Math.max(6, Math.min(22, Math.floor((10 * (width - taken)) / starts.length) / 10));
+  // Whole pixels, or the marks of a gauge would blur.
+  const mark = Math.max(2, Math.min(10, Math.floor(((width - (stacked ? 16 : 384)) / 2 + 2) / marks) - 2));
   const spot = (i: number) => (quarters ? { gridColumn: i + 1 + Math.floor(i / 4) } : undefined);
   return (
     <section className="panel">
@@ -696,7 +682,7 @@ export function Rhythm() {
         )}
         <Segmented label="Activity" value={fast ? "speed" : "connections"} options={[...modes]} onChange={choose} icons />
       </header>
-      <div className={"chart rhythm" + (stacked ? " stacked" : "") + (fast ? " fast" : "")} ref={ref} style={{ "--cell": cell + "px", "--gap": gap + "px" } as CSSProperties}>
+      <div className={"chart rhythm" + (stacked ? " stacked" : "") + (fast ? " fast" : "")} ref={ref} style={{ "--cell": cell + "px", "--gap": gap + "px", "--mark": mark + "px", "--marks": marks } as CSSProperties}>
         {fast ? <DeviceRates node={node.ID} names={shown.map((d) => d.name)} /> : <ol>
           {shown.map((d) => {
             const all = [...d.squares.values()];
@@ -718,23 +704,20 @@ export function Rhythm() {
             </span>
           </li>
         </ol>}
-        <div className="rhythm-foot">
+        {(folds || !fast) && <div className="rhythm-foot">
           {folds && (
             <button type="button" className="unfold" aria-expanded={open} onClick={() => toggle(!open)}>
               <ChevronDown size={15} aria-hidden />
               {open ? "Show fewer" : count(listed.length - shown.length, "more device")}
             </button>
           )}
-          {fast ? <p className="scale steps sub">
-            {shades.map((from, n) => <span key={n}><i className={"l" + n} />{from}{n > 1 && "+"}</span>)}
-            Mb/s
-          </p> : <p className="scale sub">
+          {!fast && <p className="scale sub">
             Less
             {[0, 1, 2, 3, 4].map((n) => <i key={n} className={"l" + n} />)}
             More
             {oldest && starts[0] < oldest && <span className="key"><i className="unknown" />Not counted</span>}
           </p>}
-        </div>
+        </div>}
         {note}
       </div>
     </section>
