@@ -79,11 +79,11 @@ const headings: Record<Column, { name: string; text?: boolean; className?: strin
 const widths: Record<Column, number> = {
   site: 250,
   device: 126,
-  rule: 150,
+  rule: 144,
   route: 156,
   up: 78,
   down: 78,
-  speed: 86,
+  speed: 92,
   time: 84,
   started: 142,
 };

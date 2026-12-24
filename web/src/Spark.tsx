@@ -27,14 +27,11 @@ const every = (range: string) => {
   return seconds < 86400 ? 5000 : seconds <= 604800 ? 30_000 : 300_000;
 };
 
-// The axis tops out on a round number of the unit people read.
-function ceiling(peak: number, base: number) {
-  let unit = 1;
-  while (peak / unit >= 1000) unit *= base;
-  const step = [1, 2, 3, 4, 6, 8, 10, 14, 20, 30, 40, 60, 80, 100, 140, 200, 300, 400, 600, 800, base].find(
-    (s) => s * unit >= peak,
-  );
-  return Math.max(4, (step ?? base) * unit);
+// The axis tops out on a round number of the unit people read, and so is half.
+function ceiling(peak: number, least: number) {
+  if (peak <= least) return least;
+  const unit = 10 ** Math.floor(Math.log10(peak));
+  return ([1, 1.4, 2, 3, 4, 6, 8].find((s) => s * unit >= peak) ?? 10) * unit;
 }
 // A smooth line through every point that never overshoots them (a monotone
 // cubic), so a peak on the chart is a peak that was measured.
@@ -130,7 +127,8 @@ export function TrafficChart({ node, range: wanted, big = false }: { node: NodeI
       range={range}
       busy={busy}
       big={big}
-      base={1024}
+      unit={1e6 / 8}
+      least={0.04}
       format={speed}
       tick={tick}
       lines={[
@@ -168,7 +166,8 @@ export function ConnectionsChart({ node, range: wanted, big = false }: { node: N
       range={range}
       busy={busy}
       big={big}
-      base={1000}
+      unit={1}
+      least={4}
       format={(_, i) => whole(data?.Points[i] ?? 0)}
       tick={(n) => whole(n) + "/min"}
       lines={[
@@ -189,7 +188,8 @@ function Plot({
   range = "",
   busy,
   big,
-  base,
+  unit,
+  least,
   format,
   tick,
   lines,
@@ -199,7 +199,8 @@ function Plot({
   range?: string;
   busy: boolean;
   big: boolean;
-  base: number; // of the units on the axis
+  unit: number; // on the axis, in what the points count
+  least: number; // the axis goes up to, in that unit
   format: (n: number, at: number) => string; // for the time pointed at
   tick: (n: number) => string;
   lines: Line[];
@@ -230,7 +231,7 @@ function Plot({
   const of = `${range} ${only} ${data?.Width}`;
   const old = scale.current;
   if (old.of !== of || most > old.max || most * 5 < old.max)
-    scale.current = { of, max: ceiling(most, base) };
+    scale.current = { of, max: unit * ceiling(most / unit, least) };
   const { max } = scale.current;
   const last = points.length - 1;
   const at = cursor === null ? undefined : points[cursor];

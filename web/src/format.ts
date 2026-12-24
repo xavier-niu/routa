@@ -8,10 +8,6 @@ export function bytes(n: number): string {
   return `${Math.round(n)} B`;
 }
 
-export function speed(bps: number): string {
-  return `${bytes(bps)}/s`;
-}
-
 // Megabits per second, as lines are sold. The unit stays, so that numbers in a
 // list compare at a glance.
 export const megabits = (bps: number) => (bps * 8) / 1e6;
@@ -19,6 +15,9 @@ export function mbps(bps: number): string {
   const n = megabits(bps);
   return n < 0.005 ? "0" : n.toFixed(n < 9.995 ? 2 : n < 99.95 ? 1 : 0);
 }
+// With its unit, and told apart from nothing at all however slow.
+export const speed = (bps: number) =>
+  (bps > 0 && mbps(bps) === "0" ? "<0.01" : mbps(bps)) + " Mb/s";
 
 // duration keeps one unit when it is exact enough: "5 min", "1 h 20 min".
 export function duration(ms: number): string {

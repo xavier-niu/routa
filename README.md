@@ -191,7 +191,7 @@ read it, and new connections wait behind a button. **Pause** holds it still, to 
 filter what was there at that moment; Routa goes on recording. Drag a heading
 to move its column, or its edge to resize it; double-click an edge to reset all
 widths. This browser remembers both. Speed is what an open connection sent and
-received per second over the last three seconds, and is not recorded. A table wider than the page scrolls sideways. Sort by any column, or filter by date,
+received in Mb/s over the last three seconds, and is not recorded. A table wider than the page scrolls sideways. Sort by any column, or filter by date,
 device, rule, policy group, outbound, port, protocol and size. Select
 a row to follow it from device to site. Search covers all recorded history and
 returns up to 5,000 matches, open ones first. Filters are part of the address, so you can
