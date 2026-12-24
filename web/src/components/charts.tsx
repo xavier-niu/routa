@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Gauge, Radio } from "lucide-react";
 // Charts that show what a list cannot: shares, paths, rhythm and proportion.
 // Every mark links to the connections behind it.
 import { Fragment, memo, useCallback, useMemo, useRef, useState, type PointerEvent, type CSSProperties, type ReactNode } from "react";
@@ -510,8 +510,8 @@ function squaresOf(range: string, from: number, to: number) {
 }
 
 const modes = [
-  { value: "connections", label: "Connections" },
-  { value: "speed", label: "Real-time speed" },
+  { value: "connections", label: "Connections", icon: Radio },
+  { value: "speed", label: "Real-time speed", icon: Gauge },
 ] as const;
 
 type DeviceSpeeds = {
@@ -694,7 +694,7 @@ export function Rhythm() {
         {devices.length > listed.length && (
           <a className="more" href={link("Devices")}>All {devices.length}</a>
         )}
-        <Segmented label="Activity" value={fast ? "speed" : "connections"} options={[...modes]} onChange={choose} />
+        <Segmented label="Activity" value={fast ? "speed" : "connections"} options={[...modes]} onChange={choose} icons />
       </header>
       <div className={"chart rhythm" + (stacked ? " stacked" : "") + (fast ? " fast" : "")} ref={ref} style={{ "--cell": cell + "px", "--gap": gap + "px" } as CSSProperties}>
         {fast ? <DeviceRates node={node.ID} names={shown.map((d) => d.name)} /> : <ol>

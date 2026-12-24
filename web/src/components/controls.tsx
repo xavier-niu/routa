@@ -4,6 +4,7 @@ import { LoaderCircle, Search, X, type LucideProps } from "lucide-react";
 import { AdminAccess, control, type NodeInfo } from "../api";
 import { qualityOf, type Quality } from "../region";
 import { ask } from "./confirm";
+import { Hint } from "./Hint";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 // A few choices side by side, the pill sliding to the one picked.
@@ -12,11 +13,13 @@ export function Segmented<T extends string>({
   options,
   onChange,
   label,
+  icons,
 }: {
   value: T;
   options: { value: T; label: string; icon?: ComponentType<LucideProps> }[];
   onChange: (v: T) => void;
   label: string;
+  icons?: boolean; // only these, the labels show when pointed at
 }) {
   const at = options.findIndex((o) => o.value === value);
   return (
@@ -33,32 +36,35 @@ export function Segmented<T extends string>({
           transform: `translateX(${at * 100}%)`,
         }}
       />
-      {options.map(({ icon: Icon, ...o }) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={o.value === value}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            // Fingers get a few more pixels than the eye sees.
-            "relative h-7 rounded-[7px] px-3 text-[13px] whitespace-nowrap transition-colors after:absolute after:inset-x-0 after:-inset-y-1.5 max-sm:px-2.5",
-            o.value === value
-              ? "font-medium text-ink"
-              : "text-ink-2 hover:text-ink",
-          )}
-        >
-          {Icon ? (
-            // A narrow screen has room for the icons only.
-            <span className="flex items-center justify-center gap-1.5">
-              <Icon size={15} aria-hidden />
-              <span className="max-sm:sr-only">{o.label}</span>
-            </span>
-          ) : (
-            o.label
-          )}
-        </button>
-      ))}
+      {options.map(({ icon: Icon, ...o }) => {
+        const button = (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={o.value === value}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              // Fingers get a few more pixels than the eye sees.
+              "relative h-7 rounded-[7px] px-3 text-[13px] whitespace-nowrap transition-colors after:absolute after:inset-x-0 after:-inset-y-1.5 max-sm:px-2.5",
+              o.value === value
+                ? "font-medium text-ink"
+                : "text-ink-2 hover:text-ink",
+            )}
+          >
+            {Icon ? (
+              // A narrow screen has room for the icons only.
+              <span className="flex items-center justify-center gap-1.5">
+                <Icon size={icons ? 16 : 15} aria-hidden />
+                <span className={icons ? "sr-only" : "max-sm:sr-only"}>{o.label}</span>
+              </span>
+            ) : (
+              o.label
+            )}
+          </button>
+        );
+        return icons ? <Hint key={o.value} text={o.label} side="top">{button}</Hint> : button;
+      })}
     </div>
   );
 }

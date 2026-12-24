@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Bot,
@@ -20,6 +20,7 @@ import { Agent } from "./Agent";
 import { usePoll, type Fleet, type NodeInfo, type Session } from "./api";
 import { Choose } from "./components/Choose";
 import { ConfirmHost } from "./components/confirm";
+import { Hint } from "./components/Hint";
 import { Logo } from "./components/Logo";
 import { Connections } from "./Connections";
 import { AuditProvider } from "./data";
@@ -28,12 +29,7 @@ import { useMedia, useStored } from "./hooks";
 import { Logs, Outbounds } from "./Monitor";
 import { useScrollMemory } from "./reading";
 import { link, parse, useHash, type Page, type Place } from "./route";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "./components/ui/tooltip";
+import { TooltipProvider } from "./components/ui/tooltip";
 import "./style.css";
 import { applyTheme, getTheme } from "./theme";
 
@@ -62,24 +58,6 @@ function Brand({ demo }: { demo?: boolean }) {
       <span>Routa</span>
       {demo && <small>Demo</small>}
     </div>
-  );
-}
-
-// Names what is only an icon in the collapsed sidebar. Focus shows it for the
-// keyboard alone, not when a click or a closing menu leaves focus behind.
-function Hint({ text, children }: { text: string | false; children: ReactNode }) {
-  return (
-    <Tooltip disableHoverableContent>
-      <TooltipTrigger
-        asChild
-        onFocus={(e) => {
-          if (!e.target.matches(":focus-visible")) e.preventDefault();
-        }}
-      >
-        <div>{children}</div>
-      </TooltipTrigger>
-      {text && <TooltipContent side="right">{text}</TooltipContent>}
-    </Tooltip>
   );
 }
 
