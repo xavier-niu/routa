@@ -262,6 +262,18 @@ func (s *server) handler() http.Handler {
 		}
 		send(w, data, err)
 	})
+	route("GET /api/{id}/speeds", func(w http.ResponseWriter, r *http.Request, n *node) {
+		n.mu.RLock()
+		data := n.speeds.ofConnections(time.Now())
+		n.mu.RUnlock()
+		send(w, data, nil)
+	})
+	route("GET /api/{id}/speeds/devices", func(w http.ResponseWriter, r *http.Request, n *node) {
+		n.mu.RLock()
+		data := n.speeds.ofDevices(time.Now())
+		n.mu.RUnlock()
+		send(w, data, nil)
+	})
 	route("GET /api/{id}/summary", func(w http.ResponseWriter, r *http.Request, n *node) {
 		if n.cfg.Connections == "off" {
 			send(w, overview{Rows: []summaryRow{}}, nil)

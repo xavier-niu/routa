@@ -43,6 +43,7 @@ type node struct {
 	groups                   []*pb.Group
 	logs                     []message
 	failures                 map[string]string
+	speeds                   speeds
 }
 
 type message struct{ Level, Text string }
@@ -86,6 +87,9 @@ func (n *node) start(ctx context.Context, wg *sync.WaitGroup) error {
 					}
 				}
 				n.mu.Lock()
+				if key == "connections" {
+					n.speeds = speeds{}
+				}
 				if _, seen := n.failures[key]; !seen {
 					log.Printf("%s %s: %v", n.cfg.ID, key, err)
 				}
@@ -152,10 +156,12 @@ func (n *node) watchConnections(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err = n.connectionsDB.events(n.cfg.ID, batch, time.Now()); err != nil {
+		now := time.Now()
+		if err = n.connectionsDB.events(n.cfg.ID, batch, now); err != nil {
 			return err
 		}
 		n.mu.Lock()
+		n.speeds.add(batch, now)
 		delete(n.failures, "connections")
 		n.mu.Unlock()
 	}

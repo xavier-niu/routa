@@ -560,3 +560,81 @@ func TestSummarizeAnyWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestSpeeds(t *testing.T) {
+	var s speeds
+	start := time.Now()
+	batch := func(events ...*pb.ConnectionEvent) *pb.ConnectionEvents { return &pb.ConnectionEvents{Events: events} }
+	for i := range 8 {
+		s.add(batch(&pb.ConnectionEvent{Id: "a", UplinkDelta: 100, DownlinkDelta: 5000}, &pb.ConnectionEvent{Id: "b", DownlinkDelta: 7}, &pb.ConnectionEvent{Id: "idle"}), start.Add(time.Duration(i)*time.Second))
+	}
+	last := start.Add(7 * time.Second)
+	// A steady speed is the same whenever it is read between two reports.
+	for ms := range 10 {
+		got := s.ofConnections(last.Add(time.Duration(ms) * 100 * time.Millisecond))
+		if len(got) != 2 || got["a"] != [2]int64{100, 5000} || got["b"] != [2]int64{0, 7} {
+			t.Fatalf("%d ms after a report: %v", ms*100, got)
+		}
+	}
+	if got := s.ofConnections(last.Add(4 * time.Second)); len(got) != 0 {
+		t.Fatalf("still moving after 4 idle seconds: %v", got)
+	}
+	s.add(batch(&pb.ConnectionEvent{Id: "a", ClosedAt: last.UnixMilli()}), last)
+	if got := s.ofConnections(last); len(got) != 1 || got["b"][1] != 7 {
+		t.Fatalf("closed connection: %v", got)
+	}
+	s.add(batch(), last.Add(time.Minute))
+	if len(s.connections) != 0 {
+		t.Fatalf("kept %d old seconds", len(s.connections))
+	}
+	s.add(batch(&pb.ConnectionEvent{Id: "a", UplinkDelta: 1}), last)
+	s.add(&pb.ConnectionEvents{Reset_: true, Events: []*pb.ConnectionEvent{{Id: "a", Connection: &pb.Connection{Id: "a", UplinkTotal: 1 << 40}}}}, last)
+	if len(s.ofConnections(last.Add(time.Second))) != 0 {
+		t.Fatal("a snapshot counted as speed")
+	}
+}
+
+func TestDeviceSpeeds(t *testing.T) {
+	var s speeds
+	start := time.Unix(1_800_000_000, 300_000_000)
+	conn := func(id, source string, up, down, closed int64) *pb.ConnectionEvent {
+		return &pb.ConnectionEvent{Id: id, ClosedAt: closed, Connection: &pb.Connection{Id: id, Source: source, UplinkTotal: up, DownlinkTotal: down, ClosedAt: closed}}
+	}
+	s.add(&pb.ConnectionEvents{Reset_: true, Events: []*pb.ConnectionEvent{
+		conn("a", "10.0.0.1:5000", 1<<40, 1<<40, 0), conn("b", "10.0.0.1:5001", 0, 0, 0), conn("c", "[fd7a::1]:9", 0, 0, 0), conn("old", "10.0.0.9:1", 7, 7, 1)}}, start)
+	for i := 1; i <= 90; i++ {
+		events := []*pb.ConnectionEvent{{Id: "a", UplinkDelta: 100}, {Id: "b", UplinkDelta: 20, DownlinkDelta: 1000}}
+		if i == 80 {
+			// Opened and closed between two reports, and the rest of a longer one.
+			events = append(events, conn("short", "10.0.0.2:1", 0, 0, 0), conn("short", "10.0.0.2:1", 500, 5000, 1), conn("c", "[fd7a::1]:9", 50, 0, 1))
+		}
+		s.add(&pb.ConnectionEvents{Events: events}, start.Add(time.Duration(i)*time.Second))
+	}
+	for ms := range 10 {
+		v := s.ofDevices(start.Add(90*time.Second + time.Duration(ms*100)*time.Millisecond))
+		a := v.Devices["10.0.0.1"]
+		if len(v.Devices) != 3 || a == nil || a.Now != [2]int64{120, 1000} || v.Start%5 != 0 || v.Step != 5 {
+			t.Fatalf("%+v %+v", v, a)
+		}
+		for i := range a.Up {
+			if len(a.Up) != 12 || a.Up[i] != 120 || a.Down[i] != 1000 {
+				t.Fatalf("not steady: %+v", a)
+			}
+		}
+		sum := func(list []int64) (n int64) {
+			for _, x := range list {
+				n += x * v.Step
+			}
+			return n
+		}
+		if b := v.Devices["10.0.0.2"]; b == nil || sum(b.Up) != 500 || sum(b.Down) != 5000 || b.Now != [2]int64{} {
+			t.Fatalf("short connection: %+v", b)
+		}
+		if c := v.Devices["fd7a::1"]; c == nil || sum(c.Up) != 50 {
+			t.Fatalf("last bytes: %+v", c)
+		}
+	}
+	if len(s.open) != 2 || len(s.devices) > 72 {
+		t.Fatalf("kept %d connections, %d seconds", len(s.open), len(s.devices))
+	}
+}
