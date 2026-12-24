@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Bot,
@@ -6,6 +6,8 @@ import {
   Earth,
   Menu,
   MonitorSmartphone,
+  PanelLeftClose,
+  PanelLeftOpen,
   Radio,
   ScrollText,
   Settings,
@@ -22,11 +24,16 @@ import { Logo } from "./components/Logo";
 import { Connections } from "./Connections";
 import { AuditProvider } from "./data";
 import { Overview } from "./Home";
-import { useStored } from "./hooks";
+import { useMedia, useStored } from "./hooks";
 import { Logs, Outbounds } from "./Monitor";
 import { useScrollMemory } from "./reading";
 import { link, parse, useHash, type Page, type Place } from "./route";
-import { TooltipProvider } from "./components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "./components/ui/tooltip";
 import "./style.css";
 import { applyTheme, getTheme } from "./theme";
 
@@ -58,6 +65,24 @@ function Brand({ demo }: { demo?: boolean }) {
   );
 }
 
+// Names what is only an icon in the collapsed sidebar. Focus shows it for the
+// keyboard alone, not when a click or a closing menu leaves focus behind.
+function Hint({ text, children }: { text: string | false; children: ReactNode }) {
+  return (
+    <Tooltip disableHoverableContent>
+      <TooltipTrigger
+        asChild
+        onFocus={(e) => {
+          if (!e.target.matches(":focus-visible")) e.preventDefault();
+        }}
+      >
+        <div>{children}</div>
+      </TooltipTrigger>
+      {text && <TooltipContent side="right">{text}</TooltipContent>}
+    </Tooltip>
+  );
+}
+
 function App({ session }: { session: Session }) {
   const admin = session.user.Role === "admin";
   const { data, error } = usePoll<Fleet>("instances", 1000);
@@ -69,6 +94,11 @@ function App({ session }: { session: Session }) {
   const place = parse(hash);
   const { page } = place;
   const [menu, open] = useState(false);
+  // On small screens the sidebar is a menu, which is always whole.
+  const small = useMedia("(max-width: 960px)");
+  const [sidebar, setSidebar] = useStored("routa.sidebar", "");
+  const collapsed = !small && sidebar === "collapsed";
+  const Toggle = collapsed ? PanelLeftOpen : PanelLeftClose;
   const where = page + "/" + (place.key ?? "");
   useScrollMemory(where, node?.ID);
   useEffect(() => open(false), [hash]);
@@ -84,14 +114,12 @@ function App({ session }: { session: Session }) {
   }, [menu]);
 
   const item = ({ name, icon: Icon }: { name: Page; icon: typeof Radio }) => (
-    <a
-      key={name}
-      href={link(name)}
-      aria-current={page === name ? "page" : undefined}
-    >
-      <Icon size={17} strokeWidth={1.8} aria-hidden />
-      <span>{name}</span>
-    </a>
+    <Hint key={name} text={collapsed && name}>
+      <a href={link(name)} aria-current={page === name ? "page" : undefined}>
+        <Icon size={17} strokeWidth={1.8} aria-hidden />
+        <span>{name}</span>
+      </a>
+    </Hint>
   );
   const shell = (
     <div className="shell">
@@ -106,33 +134,43 @@ function App({ session }: { session: Session }) {
         </button>
         <Brand demo={data?.demo} />
       </header>
-      <aside className={menu ? "rail open" : "rail"}>
+      <aside
+        className={"rail" + (menu ? " open" : "") + (collapsed ? " collapsed" : "")}
+      >
         <Brand demo={data?.demo} />
         {node && (
-          <Choose
-            value={node.ID}
-            onChange={choose}
-            options={(data?.instances ?? []).map((n) => ({
-              value: n.ID,
-              text: n.Name,
-              label: (
-                <>
-                  <i className={n.Online ? "dot" : "dot idle"} />
-                  <span className="truncate">{n.Name}</span>
-                  {!n.Online && <span className="sub">Disconnected</span>}
-                </>
-              ),
-            }))}
+          <Hint
+            text={
+              collapsed && node.Name + (node.Online ? "" : " · Disconnected")
+            }
           >
-            <button className="picker" aria-label={"Instance: " + node.Name}>
-              <i
-                className={node.Online ? "dot" : "dot idle"}
-                title={node.Online ? "Connected" : "Disconnected"}
-              />
-              <span className="truncate">{node.Name}</span>
-              <ChevronsUpDown size={14} aria-hidden />
-            </button>
-          </Choose>
+            <Choose
+              value={node.ID}
+              onChange={choose}
+              options={(data?.instances ?? []).map((n) => ({
+                value: n.ID,
+                text: n.Name,
+                label: (
+                  <>
+                    <i className={n.Online ? "dot" : "dot idle"} />
+                    <span className="truncate">{n.Name}</span>
+                    {!n.Online && <span className="sub">Disconnected</span>}
+                  </>
+                ),
+              }))}
+            >
+              <button className="picker" aria-label={"Instance: " + node.Name}>
+                <i
+                  className={node.Online ? "dot" : "dot idle"}
+                  title={
+                    collapsed ? undefined : node.Online ? "Connected" : "Disconnected"
+                  }
+                />
+                <span className="truncate">{node.Name}</span>
+                <ChevronsUpDown size={14} aria-hidden />
+              </button>
+            </Choose>
+          </Hint>
         )}
         <nav id="menu" aria-label="Pages">
           {nav.map((group, i) => (
@@ -140,7 +178,21 @@ function App({ session }: { session: Session }) {
           ))}
         </nav>
         <div className="rail-foot">
-          <Logout user={session.user} />
+          {!small && (
+            <Hint text={collapsed && "Expand sidebar"}>
+              <button
+                aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                aria-expanded={!collapsed}
+                onClick={() => setSidebar(collapsed ? "" : "collapsed")}
+              >
+                <Toggle size={17} strokeWidth={1.8} aria-hidden />
+                <span>Collapse</span>
+              </button>
+            </Hint>
+          )}
+          <Hint text={collapsed && "Sign out " + session.user.Email}>
+            <Logout user={session.user} title={collapsed ? "" : undefined} />
+          </Hint>
         </div>
       </aside>
       {menu && (

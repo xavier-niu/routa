@@ -181,6 +181,9 @@ what is open now. Open a device to give it a name and an icon: a
 desktop, laptop, tablet or phone. Both are saved with your account, so they
 follow you to every browser, and are not shared with other accounts.
 
+**Collapse** at the bottom of the sidebar leaves only its icons, for more room.
+This browser remembers it.
+
 Connections opens on the ones still open; switch to Closed or All for the
 rest. It lists the device, site, rule, route, bytes, speed and duration of every
 connection, with a heading and a histogram for each hour. The list holds still while you

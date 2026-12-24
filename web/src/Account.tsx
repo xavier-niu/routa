@@ -201,11 +201,17 @@ export function Auth({
     </div>
   );
 }
-export function Logout({ user }: { user: User }) {
+export function Logout({
+  user,
+  title = user.Email,
+}: {
+  user: User;
+  title?: string;
+}) {
   return (
     <button
       className="sign-out"
-      title={user.Email}
+      title={title}
       aria-label="Sign out"
       onClick={async () => {
         try {
