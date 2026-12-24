@@ -78,13 +78,24 @@ function Larger({
 }
 
 export function Overview() {
-  const { node, flows, range } = useAudit();
+  const { node, flows, range, ready, error } = useAudit();
   // Live traffic goes back a minute.
   const traffic = node.Traffic === "record" ? range : "60";
   const off = node.Connections === "off";
   // Which device had the traffic is told by the connections.
   const devices = node.Connections === "record";
-  const both = devices && node.Traffic === "record";
+  const recorded = node.Traffic === "record";
+  const both = devices && recorded;
+  const some = flows.length > 0;
+  const beside = some || (!off && !ready && !error);
+  const groups = (
+    <section className="panel">
+      <header className="section-head">
+        <h2>Policy groups</h2>
+      </header>
+      {some && <GroupShare />}
+    </section>
+  );
   return (
     <>
       <header className="page-head">
@@ -112,22 +123,21 @@ export function Overview() {
           </Larger>
         )}
       </div>
-      {node.Traffic === "record" && <TotalTraffic node={node} range={range} devices={both} />}
+      {recorded && (
+        // The second one has its place from the start, or the first would
+        // shrink when the connections are there.
+        <div className={beside ? "pair" : undefined}>
+          <TotalTraffic node={node} range={range} devices={both} />
+          {beside && groups}
+        </div>
+      )}
       {/* Below the first card: it may appear late, and must not push that down. */}
       <Coverage />
       {off && <NoConnections />}
-      {flows.length > 0 && (
+      {some && (
         <>
           <Paths />
-          <div className="pair">
-            <Rhythm />
-            <section className="panel">
-              <header className="section-head">
-                <h2>Policy groups</h2>
-              </header>
-              <GroupShare />
-            </section>
-          </div>
+          {recorded ? <Rhythm /> : <div className="pair"><Rhythm />{groups}</div>}
         </>
       )}
     </>

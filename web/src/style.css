@@ -481,6 +481,7 @@ main {
 }
 .workspace .panel + .panel,
 .panel + .pair,
+.workspace .pair + .panel,
 .panel + .table-wrap {
   margin-top: 16px !important;
 }
@@ -612,6 +613,13 @@ main {
   display: flex;
   flex-direction: column;
   margin: 0 !important;
+}
+/* Policy groups keep their size, and the bars take the height that leaves. */
+.pair .totals-plot {
+  flex: 1 0 150px;
+}
+.pair .totals ul {
+  margin-top: 0;
 }
 /* What is in them stands in the middle, whichever of the two is taller. */
 .pair .chart {
@@ -2973,6 +2981,9 @@ button.tile:disabled {
 @media (max-width: 1240px) {
   .pair {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .pair .totals-plot {
+    flex-basis: 200px;
   }
   .pair .share {
     display: grid;
