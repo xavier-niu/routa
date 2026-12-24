@@ -1260,10 +1260,7 @@ i.down {
 .scale i {
   aspect-ratio: 1;
   border-radius: 22%;
-  background: color-mix(in srgb, var(--hue, var(--download)) var(--shade, 0%), var(--fill));
-}
-.rhythm .up {
-  --hue: var(--upload);
+  background: color-mix(in srgb, var(--download) var(--shade, 0%), var(--fill));
 }
 .cells .later {
   background: none;
@@ -1348,76 +1345,6 @@ i.down {
   .unfold {
     min-height: 40px;
   }
-}
-/* Each device: what it sends, what it receives, each with its speed now. */
-.rhythm.fast ol {
-  grid-template-columns: 8px fit-content(140px) repeat(2, max-content 88px);
-}
-.rhythm .rate {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  color: var(--ink-2);
-  font-size: 12px;
-  white-space: nowrap;
-}
-.rate b {
-  flex: 1;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 550;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.rate small {
-  font-size: inherit;
-}
-/* A meter with marks, cut out of a bar that is filled up to the speed. */
-.rhythm .gauge,
-.rhythm .ends {
-  width: calc(var(--marks) * (var(--mark) + 2px) - 2px);
-}
-.gauge {
-  height: 12px;
-  background: var(--fill);
-  mask: repeating-linear-gradient(90deg, #000 0 var(--mark), transparent 0 calc(var(--mark) + 2px));
-}
-.gauge > i {
-  display: block;
-  height: 100%;
-  background: var(--hue, var(--download));
-}
-.rhythm .ends {
-  display: flex;
-  justify-content: space-between;
-  grid-column: 3;
-}
-.rhythm .ends.down {
-  grid-column: 5;
-}
-/* Beside the name there is only room for the numbers, with one unit. */
-.rhythm.fast.stacked ol {
-  grid-template-columns: 8px minmax(0, 1fr) 52px 82px;
-}
-.stacked .rate {
-  grid-row: 1;
-}
-.stacked .rate.up {
-  grid-column: 3;
-}
-.stacked .rate.up small {
-  display: none;
-}
-.stacked .rate.down {
-  grid-column: 4;
-}
-.fast.stacked .gauge,
-.fast.stacked .ends {
-  grid-row: 2;
-  grid-column: 1 / -1;
-}
-.fast.stacked .down:not(.rate) {
-  justify-self: end;
 }
 .rhythm .scale {
   display: flex;
@@ -3333,9 +3260,6 @@ button.tile:disabled {
   }
   .rail {
     transition: transform 0.2s ease-out;
-  }
-  .gauge > i {
-    transition: width 0.4s ease-out;
   }
   .animate-spin {
     animation: spin 1s linear infinite;

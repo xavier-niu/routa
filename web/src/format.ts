@@ -10,8 +10,8 @@ export function bytes(n: number): string {
 
 // Megabits per second, as lines are sold. The unit stays, so that numbers in a
 // list compare at a glance.
-export const megabits = (bps: number) => (bps * 8) / 1e6;
-export function mbps(bps: number): string {
+const megabits = (bps: number) => (bps * 8) / 1e6;
+function mbps(bps: number): string {
   const n = megabits(bps);
   return n < 0.005 ? "0" : n.toFixed(n < 9.995 ? 2 : n < 99.95 ? 1 : 0);
 }

@@ -1,56 +1,18 @@
-import { ArrowDownUp, ChevronDown, Gauge, Radio } from "lucide-react";
+import { ArrowDownUp, ChevronDown, Radio } from "lucide-react";
 // Charts that show what a list cannot: shares, paths, rhythm and proportion.
 // Every mark links to the connections behind it.
-import { Fragment, memo, useCallback, useMemo, useRef, useState, type PointerEvent, type CSSProperties, type ReactNode } from "react";
-import { usePoll } from "../api";
+import { memo, useMemo, useState, type PointerEvent, type CSSProperties, type ReactNode } from "react";
 import { useAudit } from "../data";
 import { amount as amountOf, groupBy, quiet, valueOf, type Bundle, type Summary } from "../flows";
-import { bytes, clock, count, mbps, megabits } from "../format";
-import { useMedia, useNames, useStored } from "../hooks";
+import { bytes, clock, count } from "../format";
+import { useMedia, useNames } from "../hooks";
 import { parseRange } from "../range";
 import { link } from "../route";
 import { DeviceName, RangeAxis } from "./audit";
+import { useNote, useWidth } from "./chart";
 import { Segmented } from "./controls";
 import { ActiveDot, deviceHue, groupHue, GroupTag } from "./marks";
 
-// The ref is a function, so a chart that goes and comes back is watched again.
-function useWidth<T extends HTMLElement>() {
-  const [width, set] = useState(0);
-  const ref = useCallback((el: T | null) => {
-    if (!el) return;
-    set(Math.round(el.clientWidth));
-    const watch = new ResizeObserver(([e]) => set(Math.round(e.contentRect.width)));
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
-  return [ref, width] as const;
-}
-
-// A small note beside the pointer. Put `note` inside an element with "chart".
-// It keeps its own state, so following the pointer never redraws the chart.
-type Spot = { x: number; y: number; body: ReactNode } | undefined;
-function Note({ bind }: { bind: { current?: (at: Spot) => void } }) {
-  const [at, set] = useState<Spot>();
-  bind.current = set;
-  return at ? (
-    <div className="note" style={{ left: at.x, top: at.y }} aria-hidden>
-      {at.body}
-    </div>
-  ) : null;
-}
-function useNote() {
-  const bind = useRef<(at: Spot) => void>(undefined);
-  const set = (at: Spot) => bind.current?.(at);
-  const on = (body: ReactNode) => {
-    const move = (e: PointerEvent<Element>) => {
-      const box = e.currentTarget.closest(".chart")!.getBoundingClientRect();
-      const x = e.clientX - box.left;
-      set({ x: Math.max(100, Math.min(box.width - 100, x)), y: e.clientY - box.top, body });
-    };
-    return { onPointerEnter: move, onPointerMove: move, onPointerLeave: () => set(undefined) };
-  };
-  return { on, note: <Note bind={bind} /> };
-}
 const Amounts = ({ of }: { of: { up: number; down: number } }) => (
   <span>
     TX {bytes(of.up)} · RX {bytes(of.down)}
@@ -509,83 +471,13 @@ function squaresOf(range: string, from: number, to: number) {
   return { starts, step, minutes, quarters, days };
 }
 
-const modes = [
-  { value: "connections", label: "Connections", icon: Radio },
-  { value: "speed", label: "Real-time speed", icon: Gauge },
-] as const;
-
-type DeviceSpeeds = {
-  Peak: number;
-  Devices: Record<string, [up: number, down: number]>;
-};
-const directions = [
-  { by: "up", name: "TX" },
-  { by: "down", name: "RX" },
-] as const;
-const marks = 20; // on a gauge
-// The end of a gauge in Mb/s: 1, 2, 5, 10, 20, 50 and so on.
-const gaugeEnd = (peak: number) => {
-  let end = 1;
-  for (let i = 0; end < peak; i++) end *= i % 3 === 1 ? 2.5 : 2;
-  return end;
-};
-
-// How fast each device sends and receives now. All gauges end at the same speed,
-// above the fastest of the last minute, so they compare and seldom change scale.
-function DeviceRates({ node, names }: { node: string; names: string[] }) {
-  const { data: read, error } = usePoll<DeviceSpeeds>(node + "/speeds/devices", 2000);
-  const data = error ? undefined : read;
-  const most = gaugeEnd(megabits(data?.Peak ?? 0));
-  return (
-    <ol>
-      {names.map((name) => (
-        <li key={name}>
-          <ActiveDot ip={name} />
-          <a href={link("Devices", { key: name })}><DeviceName ip={name} /></a>
-          {directions.map((w, k) => {
-            const now = data?.Devices[name]?.[k] ?? 0;
-            const part = Math.min(1, megabits(now) / most);
-            const told = data ? mbps(now) : "–";
-            return (
-              <Fragment key={w.by}>
-                <span
-                  className={"gauge " + w.by}
-                  role="meter"
-                  aria-label={w.name}
-                  aria-valuemin={0}
-                  aria-valuemax={most}
-                  aria-valuenow={part * most}
-                  aria-valuetext={told + " Mb/s"}
-                >
-                  {/* What moves at all can be seen. */}
-                  <i style={{ width: told === "0" || !data ? 0 : `max(2px, ${part * 100}%)` }} />
-                </span>
-                <span className={"rate " + w.by}>
-                  {w.name} <b>{told}</b> <small>Mb/s</small>
-                </span>
-              </Fragment>
-            );
-          })}
-        </li>
-      ))}
-      <li className="axis" aria-hidden>
-        {directions.map((w) => (
-          <span key={w.by} className={"ends " + w.by}><span>0</span><span>{data && most}</span></span>
-        ))}
-      </li>
-    </ol>
-  );
-}
-
 export function Rhythm() {
-  const { node, flows, offline, from, to, range, oldest } = useAudit();
-  const [mode, choose] = useStored("routa.activity", "connections");
-  const fast = mode === "speed";
+  const { flows, offline, from, to, range, oldest } = useAudit();
   const { on, note } = useNote();
   const [ref, width] = useWidth<HTMLDivElement>();
   const [open, toggle] = useState(false);
   // Names go above where there is no room beside the squares.
-  const stacked = width < (fast ? 580 : 540);
+  const stacked = width < 540;
   const wide = useMedia("(min-width: 961px)");
   const { starts, step, minutes, quarters, days } = useMemo(() => squaresOf(range, from, to), [range, from, to]);
   const devices = [
@@ -670,8 +562,6 @@ export function Rhythm() {
   const gap = stacked ? 2 : 4;
   const taken = (quarters ? (starts.length + groups - 1) * gap + 2 * groups : (starts.length - 1) * gap) + (stacked ? 0 : 256);
   const cell = Math.max(6, Math.min(22, Math.floor((10 * (width - taken)) / starts.length) / 10));
-  // Whole pixels, or the marks of a gauge would blur.
-  const mark = Math.max(2, Math.min(10, Math.floor(((width - (stacked ? 16 : 384)) / 2 + 2) / marks) - 2));
   const spot = (i: number) => (quarters ? { gridColumn: i + 1 + Math.floor(i / 4) } : undefined);
   return (
     <section className="panel">
@@ -680,10 +570,9 @@ export function Rhythm() {
         {devices.length > listed.length && (
           <a className="more" href={link("Devices")}>All {devices.length}</a>
         )}
-        <Segmented label="Activity" value={fast ? "speed" : "connections"} options={[...modes]} onChange={choose} icons />
       </header>
-      <div className={"chart rhythm" + (stacked ? " stacked" : "") + (fast ? " fast" : "")} ref={ref} style={{ "--cell": cell + "px", "--gap": gap + "px", "--mark": mark + "px", "--marks": marks } as CSSProperties}>
-        {fast ? <DeviceRates node={node.ID} names={shown.map((d) => d.name)} /> : <ol>
+      <div className={"chart rhythm" + (stacked ? " stacked" : "")} ref={ref} style={{ "--cell": cell + "px", "--gap": gap + "px" } as CSSProperties}>
+        <ol>
           {shown.map((d) => {
             const all = [...d.squares.values()];
             const sum = all.reduce((n, s) => n + s.all, 0);
@@ -703,21 +592,21 @@ export function Rhythm() {
               {starts.map((t, i) => <span key={t} style={spot(i)}>{label(t, i)}</span>)}
             </span>
           </li>
-        </ol>}
-        {(folds || !fast) && <div className="rhythm-foot">
+        </ol>
+        <div className="rhythm-foot">
           {folds && (
             <button type="button" className="unfold" aria-expanded={open} onClick={() => toggle(!open)}>
               <ChevronDown size={15} aria-hidden />
               {open ? "Show fewer" : count(listed.length - shown.length, "more device")}
             </button>
           )}
-          {!fast && <p className="scale sub">
+          <p className="scale sub">
             Less
             {[0, 1, 2, 3, 4].map((n) => <i key={n} className={"l" + n} />)}
             More
             {oldest && starts[0] < oldest && <span className="key"><i className="unknown" />Not counted</span>}
-          </p>}
-        </div>}
+          </p>
+        </div>
         {note}
       </div>
     </section>
