@@ -161,9 +161,15 @@ func (n *node) watchConnections(ctx context.Context) error {
 			return err
 		}
 		n.mu.Lock()
-		n.speeds.add(batch, now)
+		devices := n.speeds.add(batch, now)
 		delete(n.failures, "connections")
 		n.mu.Unlock()
+		if n.connectionsDB.live || n.trafficDB.live {
+			continue
+		}
+		if err = n.connectionsDB.use(n.cfg.ID, now, devices); err != nil {
+			return err
+		}
 	}
 }
 

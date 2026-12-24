@@ -25,14 +25,11 @@ type second struct {
 	bytes map[string][2]int64 // up and down
 }
 
-const (
-	// Over this long, as single seconds jump about.
-	speedSpan = 3 * time.Second
-	// The gauges of all devices end above the fastest of this time.
-	speedMinute = time.Minute
-)
+// Over this long, as single seconds jump about.
+const speedSpan = 3 * time.Second
 
-func (s *speeds) add(batch *pb.ConnectionEvents, now time.Time) {
+// add returns the bytes that each device had in this batch, up and down.
+func (s *speeds) add(batch *pb.ConnectionEvents, now time.Time) map[string][2]int64 {
 	if batch.Reset_ {
 		s.connections = nil
 		s.open = nil
@@ -40,8 +37,8 @@ func (s *speeds) add(batch *pb.ConnectionEvents, now time.Time) {
 	if s.open == nil {
 		s.open = map[string]*transfer{}
 	}
-	s.connections = since(s.connections, now.Add(-speedSpan-2*time.Second))
-	s.devices = since(s.devices, now.Add(-speedMinute-2*time.Second))
+	old := now.Add(-speedSpan - 2*time.Second)
+	s.connections, s.devices = since(s.connections, old), since(s.devices, old)
 	connections, devices := map[string][2]int64{}, map[string][2]int64{}
 	count := func(id string, up, down int64) {
 		up, down = max(0, up), max(0, down)
@@ -95,6 +92,7 @@ func (s *speeds) add(batch *pb.ConnectionEvents, now time.Time) {
 	if len(devices) > 0 {
 		s.devices = append(s.devices, second{now, devices})
 	}
+	return devices
 }
 
 func since(list []second, from time.Time) []second {
@@ -141,19 +139,7 @@ func (s *speeds) ofConnections(now time.Time) map[string][2]int64 {
 	return rates(s.connections, to.Add(-speedSpan), to)
 }
 
-type deviceSpeeds struct {
-	Peak    int64               // the most any device reached in the last minute, up or down
-	Devices map[string][2]int64 // up and down, now
-}
-
-func (s *speeds) ofDevices(now time.Time) deviceSpeeds {
+func (s *speeds) ofDevices(now time.Time) map[string][2]int64 {
 	to := now.Add(-time.Second)
-	v := deviceSpeeds{Devices: rates(s.devices, to.Add(-speedSpan), to)}
-	for i := range speedMinute / speedSpan {
-		end := to.Add(-i * speedSpan)
-		for _, r := range rates(s.devices, end.Add(-speedSpan), end) {
-			v.Peak = max(v.Peak, r[0], r[1])
-		}
-	}
-	return v
+	return rates(s.devices, to.Add(-speedSpan), to)
 }

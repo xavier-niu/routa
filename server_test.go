@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -503,13 +504,16 @@ func TestOpenings(t *testing.T) {
 	for i := range int64(130) { // one a minute, half of them still open
 		started := (now.Unix() - i*60) * 1000
 		_, err := s.Exec(`INSERT INTO connections(node,id,started,ended,source,destination,domain,network,outbound,rule,up,down)
- VALUES('a',?,?,?,'','','','','','',0,0),('b',?,?,0,'','','','','','',0,0)`, i, started, started*(i%2), i, started)
+ VALUES('a',?,?,?,?,'','','','','',0,0),('b',?,?,0,'','','','','','',0,0)`, i, started, started*(i%2), fmt.Sprintf("10.0.0.1%.*s:5", i%2, "0"), i, started)
 		check(t, err)
 	}
-	v, err := s.openings(t.Context(), "a", now, 3600, 600)
+	v, err := s.openings(t.Context(), "a", "", now, 3600, 600)
 	check(t, err)
 	if v.Total != 60 || v.Start%600 != 0 || len(v.Points) != 7 || v.Points[3] != 10 || v.End != now.Unix() {
 		t.Fatal(v)
+	}
+	if one, err := s.openings(t.Context(), "a", "10.0.0.1", now, 3600, 600); err != nil || one.Total != 30 || one.Points[3] != 5 {
+		t.Fatal(one, err)
 	}
 	h, err := s.history(t.Context(), "a", now, 3600, 600)
 	check(t, err)
@@ -602,31 +606,107 @@ func TestDeviceSpeeds(t *testing.T) {
 	}
 	s.add(&pb.ConnectionEvents{Reset_: true, Events: []*pb.ConnectionEvent{
 		conn("a", "10.0.0.1:5000", 1<<40, 1<<40, 0), conn("b", "10.0.0.1:5001", 0, 0, 0), conn("c", "[fd7a::1]:9", 0, 0, 0), conn("old", "10.0.0.9:1", 7, 7, 1)}}, start)
+	sums := map[string][2]int64{}
 	for i := 1; i <= 90; i++ {
 		events := []*pb.ConnectionEvent{{Id: "a", UplinkDelta: 100}, {Id: "b", UplinkDelta: 20, DownlinkDelta: 1000}}
 		if i == 80 {
 			// Opened and closed between two reports, and the rest of a longer one.
 			events = append(events, conn("short", "10.0.0.2:1", 0, 0, 0), conn("short", "10.0.0.2:1", 500, 5000, 1), conn("c", "[fd7a::1]:9", 50, 0, 1))
 		}
-		s.add(&pb.ConnectionEvents{Events: events}, start.Add(time.Duration(i)*time.Second))
-	}
-	at := func(ms int) deviceSpeeds {
-		return s.ofDevices(start.Add(90*time.Second + time.Duration(ms)*time.Millisecond))
+		for device, b := range s.add(&pb.ConnectionEvents{Events: events}, start.Add(time.Duration(i)*time.Second)) {
+			sums[device] = [2]int64{sums[device][0] + b[0], sums[device][1] + b[1]}
+		}
 	}
 	for ms := 0; ms < 1000; ms += 100 {
-		v := at(ms)
-		if len(v.Devices) != 1 || v.Devices["10.0.0.1"] != [2]int64{120, 1000} {
+		v := s.ofDevices(start.Add(90*time.Second + time.Duration(ms)*time.Millisecond))
+		if len(v) != 1 || v["10.0.0.1"] != [2]int64{120, 1000} {
 			t.Fatalf("not steady: %+v", v)
 		}
-		// The short connection of ten seconds ago, over up to three seconds.
-		if v.Peak < 5000/3 || v.Peak > 5000 {
-			t.Fatalf("peak %d", v.Peak)
+	}
+	want := map[string][2]int64{"10.0.0.1": {90 * 120, 90 * 1000}, "10.0.0.2": {500, 5000}, "fd7a::1": {50, 0}}
+	if !maps.Equal(sums, want) {
+		t.Fatalf("bytes of devices: %v", sums)
+	}
+	if len(s.open) != 2 || len(s.devices) > 6 {
+		t.Fatalf("kept %d connections, %d seconds", len(s.open), len(s.devices))
+	}
+}
+
+func TestDeviceUsage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	s := database(t, path)
+	now := time.Now().Truncate(time.Hour).Add(1234 * time.Second)
+	end := now.Unix()
+	// A database from before: ten minutes at a steady 60 bytes a second.
+	_, err := s.Exec(`DROP TABLE usage;
+ INSERT INTO connections(node,id,started,ended,source,destination,domain,network,outbound,rule,up,down) VALUES
+ ('a','1',?1-7200000,?1-6600001,'[fd7a::1]:5','','','','','',36007,6),('a','2',?1-60000,?1-60000,'10.0.0.1:5','','','','','',0,9),
+ ('a','3',?1-60000,?1-60000,'10.0.0.10:5','','','','','',0,0),('b','1',?1-60000,?1-60000,'10.0.0.1:5','','','','','',5,5),
+ ('a','4',?1-86400000*40,?1-86400000*20,'10.0.0.4:5','','','','','',1000000000,3)`, end/30*30*1000)
+	check(t, err)
+	check(t, s.Close())
+	s = database(t, path)
+	for i := range int64(3 * 3600) {
+		_, err = s.Exec("INSERT INTO traffic(node,second,up,down) VALUES('a',?,100,100)", end-i)
+		check(t, err)
+	}
+	h, err := s.deviceHistory(t.Context(), "a", "fd7a::1", now, 3*3600, 60)
+	check(t, err)
+	if h.Up != 36007 || h.Down != 6 || h.Width != 60 {
+		t.Fatal(h.Up, h.Down, h.Width)
+	}
+	steady := 0
+	for _, p := range h.Points {
+		if p.Up >= 59 && p.Up <= 61 {
+			steady++
 		}
 	}
-	if v := s.ofDevices(start.Add(81500 * time.Millisecond)); v.Devices["10.0.0.2"][1] == 0 || v.Devices["fd7a::1"][0] == 0 {
-		t.Fatalf("last bytes: %+v", v)
+	if steady < 8 || steady > 10 {
+		t.Fatal("not spread evenly", steady)
 	}
-	if len(s.open) != 2 || len(s.devices) > 63 {
-		t.Fatalf("kept %d connections, %d seconds", len(s.open), len(s.devices))
+	// Half of it was before the oldest time that is kept.
+	var up int64
+	check(t, s.QueryRow("SELECT sum(up) FROM usage WHERE device='10.0.0.4'").Scan(&up))
+	if up < 540_000_000 || up > 560_000_000 {
+		t.Fatal(up)
+	}
+	// From now on it is recorded as it happens.
+	check(t, s.use("a", now.Add(-40*time.Second), map[string][2]int64{"10.0.0.1": {30, 3000}, "10.0.0.10": {1, 1}}))
+	check(t, s.use("a", now.Add(-40*time.Second), map[string][2]int64{"10.0.0.1": {30, 0}}))
+	h, err = s.deviceHistory(t.Context(), "a", "10.0.0.1", now, 900, 1)
+	check(t, err)
+	if h.Up != 60 || h.Down != 3009 || h.Width != 30 || h.Start%30 != 0 || len(h.Points) != int((end-h.Start)/30+1) {
+		t.Fatal(h.Up, h.Down, h.Width, len(h.Points))
+	}
+	if p := h.Points[(end-40-h.Start)/30]; p.Up != 2 || p.Samples != 30 {
+		t.Fatal(p)
+	}
+	// Cut into parts, all of it is still there.
+	cuts := []int64{end - 1000, end - 5000, end - 5000, end + 9, end - 99999, end - 1234}
+	for device, want := range map[string][2]int64{"": {3 * 360000, 3 * 360000}, "fd7a::1": {36007, 6}, "10.0.0.1": {60, 3009}, "nobody": {}} {
+		v, err := s.amounts(t.Context(), "a", device, now, 3*3600, cuts)
+		check(t, err)
+		var sum amount
+		for _, b := range v.Bars {
+			sum.Up, sum.Down, sum.Samples = sum.Up+b.Up, sum.Down+b.Down, sum.Samples+b.Samples
+		}
+		if len(v.Bars) != 4 || len(v.Edges) != 5 || !slices.IsSorted(v.Edges) || v.Edges[4] != end+1 || sum.Up != want[0] || sum.Down != want[1] || sum.Samples != 3*3600 {
+			t.Fatal(device, v, sum)
+		}
+	}
+	// It goes when its time is over, device by device, and never sooner.
+	s.setRetention("a", time.Hour)
+	check(t, s.expire(now))
+	rows, err := s.Query("SELECT node||' '||device||' '||count(*) FROM usage GROUP BY node,device ORDER BY 1")
+	check(t, err)
+	defer rows.Close()
+	var left []string
+	for rows.Next() {
+		var text string
+		check(t, rows.Scan(&text))
+		left = append(left, text)
+	}
+	if !slices.Equal(left, []string{"a 10.0.0.1 1", "a 10.0.0.10 1", "b 10.0.0.1 1"}) {
+		t.Fatal(left)
 	}
 }

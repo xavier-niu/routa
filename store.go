@@ -152,6 +152,9 @@ func openStore(path string, retention time.Duration) (*store, error) {
 	if err == nil {
 		err = rememberDevices(db)
 	}
+	if err == nil {
+		err = rememberUsage(db, time.Now())
+	}
 	// A database in memory belongs to its one connection.
 	s.reader = db
 	if err == nil && path != ":memory:" {
@@ -218,6 +221,11 @@ func (s *store) expire(now time.Time) error {
 		}{
 			{`DELETE FROM traffic WHERE node=?1 AND second IN
  (SELECT second FROM traffic WHERE node=?1 AND second<?2 LIMIT ?3)`, cutoff.Unix()},
+			// From one device to the next, as recordedNodes does.
+			{`DELETE FROM usage WHERE node=?1 AND (device,slot) IN (WITH RECURSIVE
+ d(device) AS (SELECT min(device) FROM usage WHERE node=?1 UNION ALL
+  SELECT (SELECT min(device) FROM usage WHERE node=?1 AND device>d.device) FROM d WHERE d.device IS NOT NULL)
+ SELECT u.device,u.slot FROM d CROSS JOIN usage u WHERE u.node=?1 AND u.device=d.device AND u.slot<?2 LIMIT ?3)`, cutoff.Unix()},
 			{`DELETE FROM connections WHERE node=?1 AND id IN
  (SELECT id FROM connections WHERE node=?1 AND ended>0 AND ended<?2 LIMIT ?3)`, cutoff.UnixMilli()},
 		} {
@@ -491,20 +499,21 @@ func (s *store) history(ctx context.Context, node string, now time.Time, seconds
 	return h, rows.Err()
 }
 
-// openings counts the connections opened in each bucket of a range, with the
-// same buckets as history.
+// openings counts the connections opened in each bucket of a range, by one
+// device or by all, with the same buckets as history.
 type openings struct {
 	Points                         []int64
 	Total, Start, Width, From, End int64
 }
 
-func (s *store) openings(ctx context.Context, node string, now time.Time, seconds, width int64) (openings, error) {
+func (s *store) openings(ctx context.Context, node, device string, now time.Time, seconds, width int64) (openings, error) {
 	first := now.Unix() - seconds + 1
 	v := openings{Start: first - first%width, Width: width, From: first, End: now.Unix()}
 	v.Points = make([]int64, (now.Unix()-v.Start)/width+1)
 	// Beside the writer: a busy week has a lot to count.
-	rows, err := s.reader.QueryContext(ctx, `SELECT (started/1000-?)/? AS bucket,count(*)
- FROM connections WHERE node=? AND started>=? AND started<? GROUP BY bucket`, v.Start, width, node, first*1000, (now.Unix()+1)*1000)
+	where, args := (filter{From: first * 1000, To: (now.Unix() + 1) * 1000, Device: device, Exact: true}).where()
+	rows, err := s.reader.QueryContext(ctx, "SELECT (started/1000-?)/? AS bucket,count(*) FROM connections WHERE node=?"+where+" GROUP BY bucket",
+		append([]any{v.Start, width, node}, args...)...)
 	if err != nil {
 		return v, err
 	}

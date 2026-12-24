@@ -268,7 +268,11 @@ A connection can carry many HTTP requests. No request bodies are collected.
 Choose how long to keep data per instance: 1, 7, 30, 180 or 360 days. An
 instance without its own setting, including one that was removed, follows the
 global `retention_days` in `config.json`, which accepts 1–3650 and defaults to
-30. An instance in that file can set `retention_days` too. Expired traffic and
+30. An instance in that file can set `retention_days` too. The traffic of each
+device is kept as long, as one pair of byte counts per 30 seconds in which it
+had any. The first start with this version fills it in for up to 31 days from
+the recorded connections, spreading the bytes of each evenly over the time it
+was open. Expired traffic and
 closed connections are deleted at startup, hourly, and right after you save a
 shorter period.
 Active connections remain until closed. A device stays listed for 30 days

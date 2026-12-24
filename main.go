@@ -216,12 +216,28 @@ func (s *server) handler() http.Handler {
 			return
 		}
 		end, seconds := span(r, time.Now())
-		data, err := n.connectionsDB.openings(r.Context(), n.cfg.ID, end, seconds, step(r, seconds))
+		data, err := n.connectionsDB.openings(r.Context(), n.cfg.ID, r.URL.Query().Get("device"), end, seconds, step(r, seconds))
 		send(w, data, err)
 	})
 	route("GET /api/{id}/history", func(w http.ResponseWriter, r *http.Request, n *node) {
 		end, seconds := span(r, time.Now().Add(-time.Second))
+		if device := r.URL.Query().Get("device"); device != "" {
+			data, err := n.trafficDB.deviceHistory(r.Context(), n.cfg.ID, device, end, seconds, step(r, seconds))
+			send(w, data, err)
+			return
+		}
 		data, err := n.trafficDB.history(r.Context(), n.cfg.ID, end, seconds, step(r, seconds))
+		send(w, data, err)
+	})
+	route("GET /api/{id}/amounts", func(w http.ResponseWriter, r *http.Request, n *node) {
+		var cuts []int64
+		for _, c := range strings.Split(r.URL.Query().Get("cuts"), ",") {
+			if t, err := strconv.ParseInt(c, 10, 64); err == nil && len(cuts) < 100 {
+				cuts = append(cuts, t)
+			}
+		}
+		end, seconds := span(r, time.Now().Add(-time.Second))
+		data, err := n.trafficDB.amounts(r.Context(), n.cfg.ID, r.URL.Query().Get("device"), end, seconds, cuts)
 		send(w, data, err)
 	})
 	route("GET /api/{id}/connections", func(w http.ResponseWriter, r *http.Request, n *node) {
