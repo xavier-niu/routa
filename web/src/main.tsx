@@ -269,7 +269,7 @@ function View({
     case "Agent":
       return <Agent node={node} demo={demo} />;
     default:
-      return <Overview />;
+      return <Overview key={node.ID} />;
   }
 }
 applyTheme(getTheme());

@@ -1,7 +1,9 @@
 import { Maximize2 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { Coverage, NoConnections } from "./components/audit";
+import { DevicePicker } from "./components/DevicePicker";
 import { RangePicker } from "./components/RangePicker";
+import { TotalTraffic } from "./components/TotalTraffic";
 import { GroupShare, Paths, Rhythm } from "./components/charts";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "./components/ui/dialog";
@@ -14,13 +16,17 @@ import { ConnectionsChart, TrafficChart } from "./Spark";
 function Larger({
   title,
   ranges,
+  devices,
   children,
 }: {
   title: string;
   ranges: boolean;
-  children: (big: boolean) => ReactNode;
+  devices: boolean; // can be told apart
+  children: (big: boolean, device: string) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [device, choose] = useState("");
+  const picker = devices && <DevicePicker of={title} device={device} choose={choose} />;
   const button = useRef<HTMLButtonElement>(null);
   const press = useRef({ x: 0, y: 0, at: 0 });
   return (
@@ -37,11 +43,12 @@ function Larger({
       >
         <header className="section-head">
           <h2>{title}</h2>
+          {picker}
           <Button ref={button} variant="ghost" size="icon" aria-label={`Show ${title} larger`} title="Show larger">
             <Maximize2 />
           </Button>
         </header>
-        {children(false)}
+        {children(false, device)}
       </section>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
@@ -59,10 +66,11 @@ function Larger({
         >
           <header className="section-head">
             <DialogTitle>{title}</DialogTitle>
+            {picker}
             {ranges && <RangePicker />}
             <DialogClose />
           </header>
-          {children(true)}
+          {children(true, device)}
         </DialogContent>
       </Dialog>
     </>
@@ -74,6 +82,9 @@ export function Overview() {
   // Live traffic goes back a minute.
   const traffic = node.Traffic === "record" ? range : "60";
   const off = node.Connections === "off";
+  // Which device had the traffic is told by the connections.
+  const devices = node.Connections === "record";
+  const both = devices && node.Traffic === "record";
   return (
     <>
       <header className="page-head">
@@ -92,15 +103,16 @@ export function Overview() {
         <RangePicker />
       </header>
       <div className="twins">
-        <Larger title="Traffic" ranges={traffic !== "60"}>
-          {(big) => <TrafficChart node={node} range={traffic} big={big} />}
+        <Larger title="Traffic" ranges={traffic !== "60"} devices={both}>
+          {(big, device) => <TrafficChart node={node} range={traffic} device={device} big={big} />}
         </Larger>
-        {node.Connections === "record" && (
-          <Larger title="Connections" ranges>
-            {(big) => <ConnectionsChart node={node} range={range} big={big} />}
+        {devices && (
+          <Larger title="Connections" ranges devices>
+            {(big, device) => <ConnectionsChart node={node} range={range} device={device} big={big} />}
           </Larger>
         )}
       </div>
+      {node.Traffic === "record" && <TotalTraffic node={node} range={range} devices={both} />}
       {/* Below the first card: it may appear late, and must not push that down. */}
       <Coverage />
       {off && <NoConnections />}

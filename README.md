@@ -167,8 +167,11 @@ decryption of instance secrets and model keys.
 
 ## Audit traffic
 
-Overview shows the traffic, the path it takes from device to rule to outbound,
-when each device was active, and how the policy groups share it. Point at a
+Overview shows the traffic, how much of it there was in each hour or day, the
+path it takes from device to rule to outbound, when each device was active, and
+how the policy groups share it. Traffic, Connections and Total traffic each
+show all devices or the one you select. This needs Record for both traffic and
+connections. Point at a
 device, rule or outbound to follow its traffic all the way; select it to open
 the connections behind it. The charts, Devices and Sites count every connection in
 the chosen range, and every open one however long ago it started. The server

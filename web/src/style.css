@@ -536,6 +536,25 @@ main {
   margin: 0;
   font-size: 12.5px;
 }
+/* Which device a chart is about */
+.section-head:has(.device-picker) {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.section-head:has(.device-picker) > h2 {
+  flex: none;
+}
+.device-picker {
+  align-self: center;
+  min-width: 0;
+  max-width: 200px;
+  margin: -4px -8px -4px auto;
+}
+.device-picker > button {
+  max-width: 100%;
+  color: var(--ink-2);
+  font-weight: 400;
+}
 /* Two charts in one line, or one over all of it. */
 .twins {
   display: grid;
@@ -556,9 +575,15 @@ main {
 .larger .section-head {
   margin-bottom: 0;
 }
-.larger .section-head button {
+.larger .section-head > button {
   margin: -6px -8px -6px auto;
   color: var(--ink-2);
+}
+.larger .device-picker {
+  margin-right: 0;
+}
+.larger .device-picker + button {
+  margin-left: -8px;
 }
 .larger-view {
   max-width: 1280px;
@@ -947,6 +972,91 @@ main {
   .mark-at.late {
     display: none;
   }
+}
+
+/* Total traffic: what went through, hour by hour or day by day */
+.totals ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 20px;
+  margin: 6px 0 24px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.totals li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.totals li:first-child {
+  font-size: 30px;
+  line-height: 36px;
+  letter-spacing: -0.03em;
+}
+.totals b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.totals li > i,
+.totals .note .by > i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 2.5px;
+  background: var(--series);
+}
+.totals-plot {
+  position: relative;
+  display: flex;
+  height: 200px;
+  margin-right: 66px;
+}
+.totals.busy :is(.slot, ul) {
+  opacity: 0.4;
+}
+.slot {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+  border-radius: 6px 6px 0 0;
+}
+.slot:hover {
+  background: var(--wash);
+}
+.bar {
+  display: flex;
+  flex-direction: column-reverse;
+  overflow: hidden;
+  width: min(100% - 4px, 44px);
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+}
+.bar.cut {
+  gap: 1px;
+}
+.bar > i {
+  flex: 1 1 0;
+  background: var(--series);
+}
+.totals-axis {
+  display: flex;
+  margin: 8px 66px 0 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.totals-axis > span {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  height: 18px;
+  white-space: nowrap;
 }
 
 /* Traffic by direction */
@@ -3067,13 +3177,35 @@ button.tile:disabled {
   .larger-view {
     padding: 16px;
   }
+  /* The name and Close, then what is shown below them. */
+  .larger-view .section-head:has(.device-picker) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 8px;
+  }
+  .larger-view .section-head > .device-picker {
+    grid-area: 2 / 1;
+    margin-left: -12px;
+  }
+  .larger-view .section-head > .range-picker {
+    grid-area: 2 / 2;
+  }
+  .larger-view .section-head > .device-picker ~ :last-child {
+    justify-self: end;
+  }
   .plot strong {
     height: 31px;
     font-size: 25px;
     line-height: 31px;
   }
+  .totals li:first-child {
+    font-size: 25px;
+    line-height: 31px;
+  }
   .plot-area,
-  .plot-axis {
+  .plot-axis,
+  .totals-plot,
+  .totals-axis {
     margin-right: 60px;
   }
   .legend {

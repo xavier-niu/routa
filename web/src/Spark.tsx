@@ -28,7 +28,7 @@ const every = (range: string) => {
 };
 
 // The axis tops out on a round number of the unit people read, and so is half.
-function ceiling(peak: number, least: number) {
+export function ceiling(peak: number, least: number) {
   if (peak <= least) return least;
   const unit = 10 ** Math.floor(Math.log10(peak));
   return ([1, 1.4, 2, 3, 4, 6, 8].find((s) => s * unit >= peak) ?? 10) * unit;
@@ -100,30 +100,43 @@ type Series = {
   Points: ({ samples: number } & Record<string, number>)[];
 };
 
+type Chosen = { node: NodeInfo; range: string; device?: string; big?: boolean };
+
 // Follows a poll. The last range stays, dimmed, until the next one is there.
-function useSeries<T>(node: NodeInfo, what: string, wanted: string, big: boolean) {
+// "least" is the shortest time that is recorded, in seconds.
+function useSeries<T>(what: string, { node, range: wanted, device = "", big }: Chosen, least = 1) {
   const phone = useMedia("(max-width: 639px)");
-  const step = widthOf(parseRange(wanted).seconds, big && !phone ? 340 : 90);
+  const step = Math.max(least, widthOf(parseRange(wanted).seconds, big && !phone ? 340 : 90));
   const { data: fresh, error } = usePoll<T>(
-    `${node.ID}/${what}?${queryOf(wanted)}&step=${step}`,
+    `${node.ID}/${what}?${queryOf(wanted)}&step=${step}${device && "&device=" + encodeURIComponent(device)}`,
     every(wanted),
     false,
     60_000,
   );
-  const kept = useRef<{ range: string; data: T }>(undefined);
-  if (fresh) kept.current = { range: wanted, data: fresh };
+  const kept = useRef<{ range: string; device: string; data: T }>(undefined);
+  if (fresh) kept.current = { range: wanted, device, data: fresh };
   return { ...kept.current, busy: !fresh && !!kept.current, failed: !!error && !fresh };
 }
 
-export function TrafficChart({ node, range: wanted, big = false }: { node: NodeInfo; range: string; big?: boolean }) {
-  const { data, range, busy, failed } = useSeries<Chart>(node, "history", wanted, big);
+// Devices are recorded in slots of this many seconds.
+const usageSlot = 30;
+export function TrafficChart(chosen: Chosen) {
+  const { node, range: wanted, device, big = false } = chosen;
+  const { data, range, device: shown, busy, failed } = useSeries<Chart>("history", chosen, device ? usageSlot : 1);
+  const past = isPast(wanted);
+  const { data: speeds } = usePoll<Record<string, [up: number, down: number]>>(node.ID + "/speeds/devices", 2000, !device || past);
   if (failed)
     return <p className="notice">Couldn’t load traffic history. Retrying…</p>;
-  const live = node.Online && node.Status?.trafficAvailable && !isPast(wanted);
+  const live = node.Online && node.Status?.trafficAvailable && !past;
+  // Those that are idle are not among the speeds.
+  const now = device
+    ? speeds && (speeds[device] ?? [0, 0])
+    : [node.Status?.uplink ?? 0, node.Status?.downlink ?? 0];
   return (
     <Plot
       label="Sent (TX) and received (RX) rates."
       data={data}
+      of={shown}
       range={range}
       busy={busy}
       big={big}
@@ -132,15 +145,20 @@ export function TrafficChart({ node, range: wanted, big = false }: { node: NodeI
       format={speed}
       tick={tick}
       lines={[
-        { by: "up", name: "TX", total: data ? bytes(data.Up) : "—", now: live ? speed(node.Status?.uplink ?? 0) : "" },
-        { by: "down", name: "RX", total: data ? bytes(data.Down) : "—", now: live ? speed(node.Status?.downlink ?? 0) : "" },
+        { by: "up", name: "TX", total: data ? bytes(data.Up) : "—", now: live && now ? speed(now[0]) : "" },
+        { by: "down", name: "RX", total: data ? bytes(data.Down) : "—", now: live && now ? speed(now[1]) : "" },
       ]}
     />
   );
 }
 
-export function ConnectionsChart({ node, range: wanted, big = false }: { node: NodeInfo; range: string; big?: boolean }) {
-  const { data, range, busy, failed } = useSeries<Openings>(node, "openings", wanted, big);
+export function ConnectionsChart(chosen: Chosen) {
+  const { node, range: wanted, device, big = false } = chosen;
+  const { flows } = useAudit();
+  const { data, range, device: shown, busy, failed } = useSeries<Openings>("openings", chosen);
+  const open = device
+    ? flows.reduce((sum, f) => sum + (f.device === device && !f.Ended ? (f.N ?? 1) : 0), 0)
+    : (node.Status?.connectionsIn ?? 0);
   const series = useMemo(
     () =>
       data && {
@@ -163,6 +181,7 @@ export function ConnectionsChart({ node, range: wanted, big = false }: { node: N
     <Plot
       label="Connections opened over time."
       data={series}
+      of={shown}
       range={range}
       busy={busy}
       big={big}
@@ -175,7 +194,7 @@ export function ConnectionsChart({ node, range: wanted, big = false }: { node: N
           by: "opened",
           name: "Opened",
           total: data ? whole(data.Total) : "—",
-          now: node.Online && !isPast(wanted) ? whole(node.Status?.connectionsIn ?? 0) + " open" : "",
+          now: node.Online && !isPast(wanted) ? whole(open) + " open" : "",
         },
       ]}
     />
@@ -185,6 +204,7 @@ export function ConnectionsChart({ node, range: wanted, big = false }: { node: N
 function Plot({
   label,
   data,
+  of: subject = "",
   range = "",
   busy,
   big,
@@ -196,6 +216,7 @@ function Plot({
 }: {
   label: string;
   data?: Series;
+  of?: string; // the device, for a scale of its own
   range?: string;
   busy: boolean;
   big: boolean;
@@ -228,7 +249,7 @@ function Plot({
   // The scale stays until something no longer fits or all of it is far too
   // small, or a live chart would change with every burst.
   const scale = useRef({ of: "", max: 0 });
-  const of = `${range} ${only} ${data?.Width}`;
+  const of = `${subject} ${range} ${only} ${data?.Width}`;
   const old = scale.current;
   if (old.of !== of || most > old.max || most * 5 < old.max)
     scale.current = { of, max: unit * ceiling(most / unit, least) };
