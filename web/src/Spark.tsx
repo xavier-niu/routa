@@ -77,7 +77,7 @@ function hours(chart: { Start: number; Width: number; Points: unknown[] }, now: 
     const left = (100 * (at.getTime() - from)) / span;
     // Over more than a day, midnight says which day begins.
     const date = !step || (span > 36 * 60 * minute && !at.getHours() && !at.getMinutes());
-    if (left > 6 && left < (now ? 92 : 96)) found.push({ left, text: date ? day(at) : clock(at) });
+    if (left > 6 && left < (now ? 87 : 96)) found.push({ left, text: date ? day(at) : clock(at) });
     if (step && step < 120 * minute) at.setTime(at.getTime() + step);
     else if (step) at.setHours(at.getHours() + step / (60 * minute));
     else at.setDate(at.getDate() + days);

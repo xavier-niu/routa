@@ -168,7 +168,9 @@ decryption of instance secrets and model keys.
 ## Audit traffic
 
 Overview shows the traffic, the path it takes from device to rule to outbound,
-when each device was active, and how the policy groups share it. Point at a
+when each device was active, and how the policy groups share it. Activity
+switches to real-time speed: what each device sends and receives in Mb/s, now
+and over the last minute, which is not recorded. Point at a
 device, rule or outbound to follow its traffic all the way; select it to open
 the connections behind it. The charts, Devices and Sites count every connection in
 the chosen range, and every open one however long ago it started. The server
@@ -180,12 +182,13 @@ desktop, laptop, tablet or phone. Both are saved with your account, so they
 follow you to every browser, and are not shared with other accounts.
 
 Connections opens on the ones still open; switch to Closed or All for the
-rest. It lists the device, site, rule, route, bytes and duration of every
+rest. It lists the device, site, rule, route, bytes, speed and duration of every
 connection, with a heading and a histogram for each hour. The list holds still while you
 read it, and new connections wait behind a button. **Pause** holds it still, to search and
 filter what was there at that moment; Routa goes on recording. Drag a heading
 to move its column, or its edge to resize it; double-click an edge to reset all
-widths. This browser remembers both. A table wider than the page scrolls sideways. Sort by any column, or filter by date,
+widths. This browser remembers both. Speed is what an open connection sent and
+received per second over the last three seconds, and is not recorded. A table wider than the page scrolls sideways. Sort by any column, or filter by date,
 device, rule, policy group, outbound, port, protocol and size. Select
 a row to follow it from device to site. Search covers all recorded history and
 returns up to 5,000 matches, open ones first. Filters are part of the address, so you can

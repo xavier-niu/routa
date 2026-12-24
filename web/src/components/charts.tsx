@@ -1,11 +1,12 @@
 import { ChevronDown } from "lucide-react";
 // Charts that show what a list cannot: shares, paths, rhythm and proportion.
 // Every mark links to the connections behind it.
-import { memo, useCallback, useMemo, useRef, useState, type PointerEvent, type CSSProperties, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useMemo, useRef, useState, type PointerEvent, type CSSProperties, type ReactNode } from "react";
+import { usePoll } from "../api";
 import { useAudit } from "../data";
 import { amount as amountOf, groupBy, quiet, valueOf, type Bundle, type Summary } from "../flows";
-import { bytes, clock, count } from "../format";
-import { useMedia, useNames } from "../hooks";
+import { bytes, clock, count, mbps, megabits } from "../format";
+import { useMedia, useNames, useStored } from "../hooks";
 import { parseRange } from "../range";
 import { link } from "../route";
 import { DeviceName, RangeAxis } from "./audit";
@@ -508,13 +509,96 @@ function squaresOf(range: string, from: number, to: number) {
   return { starts, step, minutes, quarters, days };
 }
 
+const modes = [
+  { value: "connections", label: "Connections" },
+  { value: "speed", label: "Real-time speed" },
+] as const;
+
+type DeviceSpeeds = {
+  Start: number;
+  Step: number;
+  Devices: Record<string, { Now: [up: number, down: number]; Up: number[]; Down: number[] }>;
+};
+// Squares per minute and direction, as the server counts them.
+const speedSteps = 12;
+const directions = [
+  { by: "up", name: "TX" },
+  { by: "down", name: "RX" },
+] as const;
+// Each shade starts at ten times the last, so that a video and a large download
+// differ, and a square keeps its shade when another device gets faster.
+const shades = ["0", "<1", "1", "10", "100"];
+const shadeOf = (bytes: number) => {
+  const n = megabits(bytes);
+  return n < 0.005 ? 0 : n < 1 ? 1 : n < 10 ? 2 : n < 100 ? 3 : 4;
+};
+
+// How fast each device sends and receives: the last minute, and now.
+function DeviceRates({ node, names }: { node: string; names: string[] }) {
+  const { data, error } = usePoll<DeviceSpeeds>(node + "/speeds/devices", 2000);
+  const { on, note } = useNote();
+  const start = data?.Start ?? 0, step = data?.Step ?? 5;
+  const at = (i: number) => new Date((start + i * step) * 1000).toLocaleTimeString("en-GB");
+  const line = { gridTemplateColumns: `repeat(${speedSteps}, var(--cell))` };
+  return (
+    <>
+      <ol>
+        {names.map((name) => {
+          const d = data?.Devices[name];
+          return (
+            <li key={name}>
+              <ActiveDot ip={name} />
+              <a href={link("Devices", { key: name })}><DeviceName ip={name} /></a>
+              {directions.map((w, k) => {
+                const now = error || !data ? "–" : mbps(d?.Now[k] ?? 0);
+                return (
+                  <Fragment key={w.by}>
+                    <span className={"squares cells " + w.by} style={line} role="img" aria-label={`${w.name} in the last minute`}>
+                      {Array.from({ length: speedSteps }, (_, i) => {
+                        const n = d?.[k ? "Down" : "Up"][i] ?? 0;
+                        return (
+                          <i
+                            key={start + i * step}
+                            className={"l" + shadeOf(n)}
+                            {...on(
+                              <>
+                                <b>{at(i)}–{at(i + 1)}</b>
+                                <span>{w.name} {mbps(n)} Mb/s</span>
+                              </>,
+                            )}
+                          />
+                        );
+                      })}
+                    </span>
+                    <span className={"rate " + w.by}>
+                      {w.name} <b>{now}</b> <small>Mb/s</small>
+                    </span>
+                  </Fragment>
+                );
+              })}
+            </li>
+          );
+        })}
+        <li className="axis" aria-hidden>
+          {directions.map((w) => (
+            <span key={w.by} className={"minute " + w.by}><span>1 min ago</span><span>Now</span></span>
+          ))}
+        </li>
+      </ol>
+      {note}
+    </>
+  );
+}
+
 export function Rhythm() {
-  const { flows, offline, from, to, range, oldest } = useAudit();
+  const { node, flows, offline, from, to, range, oldest } = useAudit();
+  const [mode, choose] = useStored("routa.activity", "connections");
+  const fast = mode === "speed";
   const { on, note } = useNote();
   const [ref, width] = useWidth<HTMLDivElement>();
   const [open, toggle] = useState(false);
   // Names go above where there is no room beside the squares.
-  const stacked = width < 540;
+  const stacked = width < (fast ? 580 : 540);
   const wide = useMedia("(min-width: 961px)");
   const { starts, step, minutes, quarters, days } = useMemo(() => squaresOf(range, from, to), [range, from, to]);
   const devices = [
@@ -541,7 +625,7 @@ export function Rhythm() {
   }), [flows, offline, starts]);
   const peak = Math.max(1, ...listed.flatMap((d) => [...d.squares.values()].map((s) => s.all)));
   // One more than fits is shown rather than folded: the button is as tall.
-  const first = wide ? 10 : 5;
+  const first = wide ? 13 : 5;
   const folds = listed.length > first + 1;
   const shown = open || !folds ? listed : listed.slice(0, first);
   const level = (n: number) => (n ? Math.ceil(4 * Math.sqrt(n / peak)) : 0);
@@ -596,9 +680,12 @@ export function Rhythm() {
       : `repeat(${starts.length}, var(--cell))`,
   };
   // As large as the card allows beside the names and totals.
-  const gap = stacked ? 2 : 4;
+  const tight = stacked || (fast && width < 740);
+  const gap = tight ? 2 : 4;
   const taken = (quarters ? (starts.length + groups - 1) * gap + 2 * groups : (starts.length - 1) * gap) + (stacked ? 0 : 256);
-  const cell = Math.max(6, Math.min(22, Math.floor((10 * (width - taken)) / starts.length) / 10));
+  const squares = fast ? 2 * speedSteps : starts.length;
+  const room = width - (!fast ? taken : 2 * (speedSteps - 1) * gap + (stacked ? 16 : 384));
+  const cell = Math.max(6, Math.min(22, Math.floor((10 * room) / squares) / 10));
   const spot = (i: number) => (quarters ? { gridColumn: i + 1 + Math.floor(i / 4) } : undefined);
   return (
     <section className="panel">
@@ -607,9 +694,10 @@ export function Rhythm() {
         {devices.length > listed.length && (
           <a className="more" href={link("Devices")}>All {devices.length}</a>
         )}
+        <Segmented label="Activity" value={fast ? "speed" : "connections"} options={[...modes]} onChange={choose} />
       </header>
-      <div className={stacked ? "chart rhythm stacked" : "chart rhythm"} ref={ref} style={{ "--cell": cell + "px" } as CSSProperties}>
-        <ol>
+      <div className={"chart rhythm" + (stacked ? " stacked" : "") + (fast ? " fast" : "")} ref={ref} style={{ "--cell": cell + "px", "--gap": gap + "px" } as CSSProperties}>
+        {fast ? <DeviceRates node={node.ID} names={shown.map((d) => d.name)} /> : <ol>
           {shown.map((d) => {
             const all = [...d.squares.values()];
             const sum = all.reduce((n, s) => n + s.all, 0);
@@ -629,7 +717,7 @@ export function Rhythm() {
               {starts.map((t, i) => <span key={t} style={spot(i)}>{label(t, i)}</span>)}
             </span>
           </li>
-        </ol>
+        </ol>}
         <div className="rhythm-foot">
           {folds && (
             <button type="button" className="unfold" aria-expanded={open} onClick={() => toggle(!open)}>
@@ -637,12 +725,15 @@ export function Rhythm() {
               {open ? "Show fewer" : count(listed.length - shown.length, "more device")}
             </button>
           )}
-          <p className="scale sub">
+          {fast ? <p className="scale steps sub">
+            {shades.map((from, n) => <span key={n}><i className={"l" + n} />{from}{n > 1 && "+"}</span>)}
+            Mb/s
+          </p> : <p className="scale sub">
             Less
             {[0, 1, 2, 3, 4].map((n) => <i key={n} className={"l" + n} />)}
             More
             {oldest && starts[0] < oldest && <span className="key"><i className="unknown" />Not counted</span>}
-          </p>
+          </p>}
         </div>
         {note}
       </div>

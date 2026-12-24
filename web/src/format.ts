@@ -12,6 +12,14 @@ export function speed(bps: number): string {
   return `${bytes(bps)}/s`;
 }
 
+// Megabits per second, as lines are sold. The unit stays, so that numbers in a
+// list compare at a glance.
+export const megabits = (bps: number) => (bps * 8) / 1e6;
+export function mbps(bps: number): string {
+  const n = megabits(bps);
+  return n < 0.005 ? "0" : n.toFixed(n < 9.995 ? 2 : n < 99.95 ? 1 : 0);
+}
+
 // duration keeps one unit when it is exact enough: "5 min", "1 h 20 min".
 export function duration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

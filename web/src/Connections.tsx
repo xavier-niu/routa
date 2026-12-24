@@ -25,7 +25,7 @@ import { Input } from "./components/ui/input";
 import { useAudit } from "./data";
 import { matches, periodName, periods, request, sizeName, sizes } from "./filters";
 import { splitAddress, toFlow, total, valueOf, type Flow } from "./flows";
-import { bytes, clock, count, stretch, time } from "./format";
+import { bytes, clock, count, speed, stretch, time } from "./format";
 import { useDebounced, useNames } from "./hooks";
 import { usePlaced, useReading } from "./reading";
 import { brief, target } from "./rule";
@@ -59,6 +59,7 @@ const columns = {
   route: (f: Flow) => f.Outbound,
   up: (f: Flow) => f.Up,
   down: (f: Flow) => f.Down,
+  speed: () => 0, // known apart from the list
   time: (f: Flow) => (f.Ended || Date.now()) - f.Started,
 };
 type Column = keyof typeof columns;
@@ -71,18 +72,20 @@ const headings: Record<Column, { name: string; text?: boolean; className?: strin
   route: { name: "Route", text: true, className: "opt-1" },
   up: { name: "TX", className: "num" },
   down: { name: "RX", className: "num" },
+  speed: { name: "Speed", className: "num opt-2" },
   time: { name: "Lasted", className: "num opt-2" },
   started: { name: "Opened", className: "num" },
 };
 const widths: Record<Column, number> = {
   site: 250,
-  device: 142,
-  rule: 188,
-  route: 178,
-  up: 84,
-  down: 84,
+  device: 126,
+  rule: 150,
+  route: 156,
+  up: 78,
+  down: 78,
+  speed: 86,
   time: 84,
-  started: 128,
+  started: 142,
 };
 
 export function Connections({
@@ -100,7 +103,10 @@ export function Connections({
   );
   const [query, search] = usePlaced("query", "");
   const [limit, more] = usePlaced("limit", 100);
-  const [sort, toggle] = useSort(columns, "started", "connections");
+  const [chosenSort, toggle] = useSort(columns, "started", "connections");
+  // Closed ones have no speed.
+  const closed = state === "closed";
+  const sort = closed && chosenSort.by === "speed" ? ({ by: "started", down: true } as const) : chosenSort;
   const [open, inspect] = useState("");
   const names = useNames();
   const chosen = facets
@@ -121,6 +127,13 @@ export function Connections({
     state === "active" ? 2000 : 8000,
     node.Connections === "off" || !!paused,
   );
+  // Bytes per second of those that are not idle. Paused, they stay too.
+  const { data: rates, error: still } = usePoll<Record<string, [up: number, down: number]>>(
+    node.ID + "/speeds",
+    2000,
+    node.Connections === "off" || !!paused || closed,
+  );
+  const speedOf = (f: Flow) => (still || f.Ended ? undefined : rates?.[f.ID]);
   const data = paused?.rows ?? fresh;
   const now = paused?.at;
   const all = (data ?? [])
@@ -155,7 +168,10 @@ export function Connections({
   const rows = all.filter((f) =>
     exact.every((by) => !place.params.has(by) || facetOf(f, by) === place.params.get(by)),
   );
-  const value = columns[sort.by];
+  const value =
+    sort.by === "speed"
+      ? (f: Flow) => (speedOf(f) ?? [0, 0]).reduce((sum, n) => sum + n)
+      : columns[sort.by];
   rows.sort((a, b) => {
     const x = value(a),
       y = value(b);
@@ -181,7 +197,8 @@ export function Connections({
   // wait behind a button instead of pushing the list down.
   const table = useRef<HTMLDivElement>(null);
   const reading = useReading(table);
-  const [order, handles] = useColumns(table, "connections", widths);
+  const [every, handles] = useColumns(table, "connections", widths);
+  const order = every.filter((id) => id !== "speed" || !closed);
   const list = [state, filters, text, sort.by, sort.down].join();
   const [, redraw] = useState(0);
   const kept = useRef<{ list: string; rows: Flow[] }>(undefined);
@@ -271,7 +288,7 @@ export function Connections({
       case "started":
         return <td key={id} className="when" />;
       default:
-        return <td key={id} className={id === "time" ? "opt-2" : "opt-1"} />;
+        return <td key={id} className={id === "time" || id === "speed" ? "opt-2" : "opt-1"} />;
     }
   };
   const cell = (id: Column, f: Flow) => {
@@ -304,6 +321,21 @@ export function Connections({
         return <td key={id} className={num(id) + (f.Up ? " up" : " up none")}>{bytes(f.Up)}</td>;
       case "down":
         return <td key={id} className={num(id) + (f.Down ? " down" : " down none")}>{bytes(f.Down)}</td>;
+      case "speed": {
+        const now = speedOf(f);
+        return (
+          <td key={id} className={num(id) + " speed opt-2" + (now ? "" : " none")}>
+            {now ? (
+              <>
+                <span className="up">{speed(now[0])}</span>
+                <span className="down">{speed(now[1])}</span>
+              </>
+            ) : (
+              "–"
+            )}
+          </td>
+        );
+      }
       case "time":
         return <td key={id} className={num(id) + " opt-2"}>{lasted(f, now)}</td>;
       case "started":
@@ -492,6 +524,7 @@ export function Connections({
         <Inspector
           key={picked.ID}
           flow={picked}
+          rate={picked.Ended ? undefined : (speedOf(picked) ?? [0, 0])}
           node={node}
           now={now}
           close={() => inspect("")}
@@ -614,12 +647,14 @@ function describe(f: Flow, device?: string, now?: number) {
 
 function Inspector({
   flow: f,
+  rate,
   node,
   now,
   close,
   any,
 }: {
   flow: Flow;
+  rate?: [up: number, down: number]; // while it is open
   node: NodeInfo;
   now?: number; // when the list was paused
   close: () => void;
@@ -668,14 +703,14 @@ function Inspector({
       <div className="volume">
         <dl>
           <div>
-            <dt><i className="up">↑</i> TX</dt>
+            <dt><i className="up">↑</i> TX {rate && <span>{speed(rate[0])}</span>}</dt>
             <dd>
               {bytes(f.Up)}
               <small>{f.Up.toLocaleString()} bytes</small>
             </dd>
           </div>
           <div>
-            <dt><i className="down">↓</i> RX</dt>
+            <dt><i className="down">↓</i> RX {rate && <span>{speed(rate[1])}</span>}</dt>
             <dd>
               {bytes(f.Down)}
               <small>{f.Down.toLocaleString()} bytes</small>

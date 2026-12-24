@@ -1224,20 +1224,22 @@ i.down {
   row-gap: 4px;
 }
 .stacked .squares {
-  gap: 2px;
   grid-row: 2;
   grid-column: 1 / -1;
 }
 /* Squares are as large as the legend's. */
 .squares {
   display: grid;
-  gap: 4px;
+  gap: var(--gap, 4px);
 }
 .cells i,
 .scale i {
   aspect-ratio: 1;
   border-radius: 22%;
-  background: color-mix(in srgb, var(--download) var(--shade, 0%), var(--fill));
+  background: color-mix(in srgb, var(--hue, var(--download)) var(--shade, 0%), var(--fill));
+}
+.rhythm .up {
+  --hue: var(--upload);
 }
 .cells .later {
   background: none;
@@ -1322,6 +1324,74 @@ i.down {
   .unfold {
     min-height: 40px;
   }
+}
+/* Each device: what it sends, what it receives, each with its speed now. */
+.rhythm.fast ol {
+  grid-template-columns: 8px fit-content(140px) repeat(2, max-content 88px);
+}
+.rhythm .rate {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.rate b {
+  flex: 1;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.rate small {
+  font-size: inherit;
+}
+.rhythm .minute {
+  display: flex;
+  justify-content: space-between;
+  grid-column: 3;
+}
+.rhythm .minute.down {
+  grid-column: 5;
+}
+/* Beside the name there is only room for the numbers, with one unit. */
+.rhythm.fast.stacked ol {
+  grid-template-columns: 8px minmax(0, 1fr) 52px 82px;
+}
+.stacked .rate {
+  grid-row: 1;
+}
+.stacked .rate.up {
+  grid-column: 3;
+}
+.stacked .rate.up small {
+  display: none;
+}
+.stacked .rate.down {
+  grid-column: 4;
+}
+.fast.stacked .squares,
+.fast.stacked .minute {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  width: calc(12 * var(--cell) + 22px);
+}
+.fast.stacked .down:not(.rate) {
+  justify-self: end;
+}
+.scale.steps {
+  gap: 10px;
+}
+.scale.steps span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.scale.steps i {
+  width: min(var(--cell), 14px);
+  margin: 0;
 }
 .rhythm .scale {
   display: flex;
@@ -1773,6 +1843,25 @@ i.down {
 }
 .connections .when {
   white-space: nowrap;
+}
+/* Both ways above each other, within the height of a row. */
+.connections .speed span {
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.connections .speed span::before {
+  content: "↑ ";
+  color: var(--upload);
+}
+.connections .speed .down::before {
+  content: "↓ ";
+  color: var(--download);
+}
+.volume dt span {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
 }
 .connections .who,
 .clip {
