@@ -1,4 +1,4 @@
-import { ChevronDown, Gauge, Radio } from "lucide-react";
+import { ArrowDownUp, ChevronDown, Gauge, Radio } from "lucide-react";
 // Charts that show what a list cannot: shares, paths, rhythm and proportion.
 // Every mark links to the connections behind it.
 import { Fragment, memo, useCallback, useMemo, useRef, useState, type PointerEvent, type CSSProperties, type ReactNode } from "react";
@@ -147,8 +147,8 @@ type Stop = "device" | "rule" | "route";
 type Node = { by: Stop; name: string; other: number; value: number; hue: string; h: number; y: number; at: number };
 type Ribbon = { key: string; at: number; a: Node; b: Node; group: string; value: number; up: number; down: number };
 const metrics = [
-  { value: "traffic", label: "Traffic" },
-  { value: "count", label: "Connections" },
+  { value: "traffic", label: "Traffic", icon: ArrowDownUp },
+  { value: "count", label: "Connections", icon: Radio },
 ] as const;
 
 // When something happened makes no difference to the way it took.
@@ -352,7 +352,7 @@ export function Paths() {
     <section className="panel">
       <header className="section-head">
         <h2>Paths</h2>
-        <Segmented label="Measure" value={metric} options={[...metrics]} onChange={measure} />
+        <Segmented label="Measure" value={metric} options={[...metrics]} onChange={measure} icons />
       </header>
       <div className={hot && lit.size ? "chart paths following" : "chart paths"} ref={ref} style={{ height }}>
         {width > 0 && (
