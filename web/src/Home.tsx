@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { Coverage, NoConnections } from "./components/audit";
 import { DevicePicker } from "./components/DevicePicker";
 import { RangePicker } from "./components/RangePicker";
-import { GroupShare, Paths, Rhythm } from "./components/charts";
+import { Paths, Rhythm, Share } from "./components/charts";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { useAudit } from "./data";
@@ -84,15 +84,6 @@ export function Overview() {
   // Which device had the traffic is told by the connections.
   const devices = node.Connections === "record";
   const both = devices && node.Traffic === "record";
-  const some = flows.length > 0;
-  const groups = (
-    <section className="panel">
-      <header className="section-head">
-        <h2>Policy groups</h2>
-      </header>
-      <GroupShare />
-    </section>
-  );
   return (
     <>
       <header className="page-head">
@@ -123,10 +114,17 @@ export function Overview() {
       {/* Below the first cards: it may appear late, and must not push them down. */}
       <Coverage />
       {off && <NoConnections />}
-      {some && (
+      {flows.length > 0 && (
         <>
           <Paths />
-          <div className="pair"><Rhythm />{groups}</div>
+          <div className="shares">
+            <div>
+              <Share title="Policy groups" by="group" />
+              <Share title="Outbounds" by="route" />
+              <Share title="Rules" by="rule" />
+            </div>
+          </div>
+          <Rhythm />
         </>
       )}
     </>

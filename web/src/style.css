@@ -480,8 +480,8 @@ main {
   box-shadow: var(--lift);
 }
 .workspace .panel + .panel,
-.panel + .pair,
-.workspace .pair + .panel,
+.panel + .shares,
+.workspace .shares + .panel,
 .panel + .table-wrap {
   margin-top: 16px !important;
 }
@@ -604,25 +604,45 @@ main {
 .larger-view .section-head > :last-child {
   margin-right: -8px;
 }
-.pair {
+/* Three in one line where their names have room, or one below the other. */
+.shares {
+  container-type: inline-size;
+}
+.shares > div {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(280px, 24vw, 320px);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
-.workspace .pair > .panel {
-  display: flex;
-  flex-direction: column;
+.workspace .shares > div > .panel {
   margin: 0 !important;
 }
-/* What is in them stands in the middle, whichever of the two is taller. */
-.pair .chart {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  justify-content: center;
-}
-.pair .donut {
+.shares .donut {
   width: 140px;
+}
+@container (max-width: 859px) {
+  .shares > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shares .share {
+    display: grid;
+    grid-template-columns: clamp(92px, 30%, 172px) minmax(0, 1fr);
+    gap: 16px;
+    align-items: center;
+  }
+  .shares .donut {
+    width: auto;
+    margin: 0;
+  }
+}
+@container (max-width: 345px) {
+  .shares .share {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .shares .donut {
+    width: 132px;
+    margin: 8px auto;
+  }
 }
 .status {
   display: inline-flex;
@@ -1079,6 +1099,9 @@ i.down {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.share .rest {
+  --vivid: color-mix(in srgb, var(--soft) 45%, var(--sheet));
+}
 .share li {
   position: relative;
   display: flex;
@@ -1102,7 +1125,7 @@ i.down {
 }
 .share li .sub {
   flex: none;
-  min-width: 52px;
+  min-width: 60px;
   white-space: nowrap;
   text-align: right;
 }
@@ -2864,21 +2887,6 @@ button.tile:disabled {
     box-shadow: -16px 0 48px rgb(10 20 50 / 0.2);
   }
 }
-@media (max-width: 1240px) {
-  .pair {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .pair .share {
-    display: grid;
-    grid-template-columns: clamp(92px, 30%, 172px) minmax(0, 1fr);
-    gap: 16px;
-    align-items: center;
-  }
-  .pair .donut {
-    width: auto;
-    margin: 0;
-  }
-}
 @media (max-width: 960px) {
   html {
     --bar: calc(52px + env(safe-area-inset-top));
@@ -3223,14 +3231,6 @@ button.tile:disabled {
 @media (max-width: 380px) {
   .workspace {
     padding-inline: 10px;
-  }
-  .pair .share {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-  .pair .donut {
-    width: 132px;
-    margin: 8px auto;
   }
   .filters {
     margin-inline: -10px;

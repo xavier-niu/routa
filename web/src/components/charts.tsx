@@ -8,10 +8,11 @@ import { bytes, clock, count } from "../format";
 import { useMedia, useNames } from "../hooks";
 import { parseRange } from "../range";
 import { link } from "../route";
+import { brief, target } from "../rule";
 import { DeviceName, RangeAxis } from "./audit";
 import { useNote, useWidth } from "./chart";
 import { Segmented } from "./controls";
-import { ActiveDot, deviceHue, groupHue, GroupTag } from "./marks";
+import { ActiveDot, deviceHue, groupHue, GroupTag, huesOf } from "./marks";
 
 const Amounts = ({ of }: { of: { up: number; down: number } }) => (
   <span>
@@ -26,77 +27,97 @@ const percent = (part: number, whole: number) => {
   return p > 0 && p < 1 ? "<1%" : Math.round(p) + "%";
 };
 
-// Which policy group carried the traffic.
-export function GroupShare() {
+// What a rule is called where there is little room. Those that would read the
+// same also say where they lead.
+function shortRules(rules: string[]) {
+  const names = rules.map((r) => (r ? brief(r).name : "No rule"));
+  return names.map((n, i) => {
+    const to = names.indexOf(n) !== names.lastIndexOf(n) && (target(rules[i]) || brief(rules[i]).action);
+    return to ? `${n} → ${to}` : n;
+  });
+}
+
+// Which policy groups, outbounds or rules carried the traffic.
+export function Share({ title, by }: { title: string; by: "group" | "route" | "rule" }) {
   const { flows } = useAudit();
   const { on, note } = useNote();
-  const all = busiest(groupBy(flows, "group"));
+  const all = busiest(groupBy(flows, by));
   const whole = all.reduce((sum, r) => sum + size(r), 0);
   const rows = all.slice(0, all.length > 6 ? 5 : 6);
   const rest = all.slice(rows.length);
-  const parts = rows.map((r) => ({
-    name: r.name || "Unknown",
-    hue: groupHue(r.name),
-    href: r.name ? link("Connections", { params: { group: r.name } }) : undefined,
+  const keys = rows.map((r) => r.name);
+  const hues = huesOf(by, keys);
+  const names = by === "rule" ? shortRules(all.map((r) => r.name)) : keys.map((k) => k || "Unknown");
+  const parts = rows.map((r, i) => ({
+    key: r.name,
+    name: names[i],
+    hue: hues[i],
+    href: r.name ? link("Connections", { params: { [by]: r.name } }) : undefined,
     up: r.up,
     down: r.down,
   }));
   if (rest.length)
     parts.push({
+      key: "\0rest",
       name: count(rest.length, "other"),
-      hue: "",
+      hue: "rest",
       href: undefined,
       up: rest.reduce((sum, r) => sum + r.up, 0),
       down: rest.reduce((sum, r) => sum + r.down, 0),
     });
   let from = 0;
   return (
-    <div className="chart share">
-      <div className="donut">
-        <svg viewBox="0 0 100 100" aria-hidden>
-          <circle className="track" cx="50" cy="50" r="42" />
-          {parts.map((p) => {
-            const length = (100 * size(p)) / (whole || 1);
-            const start = from;
-            from += length;
-            const gap = parts.length > 1 ? 0.8 : 0;
-            return (
-              <circle
-                key={p.name}
-                className={p.hue}
-                cx="50"
-                cy="50"
-                r="42"
-                pathLength="100"
-                strokeDasharray={`${Math.max(0.4, length - gap)} 100`}
-                strokeDashoffset={-start}
-                {...on(
-                  <>
-                    <b>{p.name}</b>
-                    <Amounts of={p} />
-                  </>,
-                )}
-              />
-            );
-          })}
-        </svg>
-        <p>
-          <strong>{percent(size(parts[0]), whole)}</strong>
-          <span className="sub">{parts[0].name}</span>
-        </p>
+    <section className="panel">
+      <header className="section-head">
+        <h2>{title}</h2>
+      </header>
+      <div className="chart share">
+        <div className="donut">
+          <svg viewBox="0 0 100 100" aria-hidden>
+            <circle className="track" cx="50" cy="50" r="42" />
+            {parts.map((p) => {
+              const length = (100 * size(p)) / (whole || 1);
+              const start = from;
+              from += length;
+              const gap = parts.length > 1 ? 0.8 : 0;
+              return (
+                <circle
+                  key={p.key}
+                  className={p.hue}
+                  cx="50"
+                  cy="50"
+                  r="42"
+                  pathLength="100"
+                  strokeDasharray={`${Math.max(0.4, length - gap)} 100`}
+                  strokeDashoffset={-start}
+                  {...on(
+                    <>
+                      <b>{p.name}</b>
+                      <Amounts of={p} />
+                    </>,
+                  )}
+                />
+              );
+            })}
+          </svg>
+          <p>
+            <strong>{percent(size(parts[0]), whole)}</strong>
+            <span className="sub">{parts[0].name}</span>
+          </p>
+        </div>
+        <ul>
+          {parts.map((p) => (
+            <li key={p.key} className={p.hue}>
+              <i />
+              {p.href ? <a className="cover" href={p.href} title={p.key}>{p.name}</a> : <span>{p.name}</span>}
+              <b>{percent(size(p), whole)}</b>
+              <span className="sub">{bytes(size(p))}</span>
+            </li>
+          ))}
+        </ul>
+        {note}
       </div>
-      <ul>
-        {parts.map((p) => (
-          <li key={p.name} className={p.hue}>
-            <i />
-            {p.href ? <a className="cover" href={p.href}>{p.name}</a> : <span>{p.name}</span>}
-            <b>{percent(size(p), whole)}</b>
-            <span className="sub">{bytes(size(p))}</span>
-          </li>
-        ))}
-      </ul>
-      {note}
-    </div>
+    </section>
   );
 }
 

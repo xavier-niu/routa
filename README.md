@@ -169,7 +169,8 @@ decryption of instance secrets and model keys.
 
 Overview shows how much traffic there was and how many connections were opened
 in each hour or day, the path the traffic takes from device to rule to outbound,
-how the policy groups share it, and when each device was active. Traffic and Connections each show all devices or the one you select.
+how the policy groups, outbounds and rules share it, and when each device was
+active. Traffic and Connections each show all devices or the one you select.
 This needs Record for both traffic and connections. Point at a
 device, rule or outbound to follow its traffic all the way; select it to open
 the connections behind it. The charts, Devices and Sites count every connection in

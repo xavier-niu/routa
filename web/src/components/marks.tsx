@@ -37,6 +37,21 @@ export const groupHue = (name: string) =>
 // For the charts, where a device is told apart by its color.
 export const deviceHue = palette("routa.device-hues");
 
+const ruleHue = palette("routa.rule-hues");
+const routeHue = palette("routa.route-hues");
+// The colors of what one chart shows, largest first. There are more rules and
+// outbounds than colors, so one that is taken there gives way.
+export function huesOf(by: "group" | "rule" | "route", names: string[]) {
+  if (by === "group") return names.map(groupHue);
+  const used = new Set<string>();
+  return names.map((name) => {
+    let hue = by === "rule" ? ruleHue(name) : /^direct$/i.test(name) ? "" : routeHue(name);
+    for (let i = 0; used.has(hue) && i < hues; i++) hue = "hue-" + i;
+    if (hue) used.add(hue);
+    return hue;
+  });
+}
+
 const isAddress = (site: string) => !site || /^[\d.]+$|:/.test(site);
 
 // A domain or a bare IP address. "open" adds the green dot of a connection
