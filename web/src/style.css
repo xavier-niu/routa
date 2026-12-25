@@ -1062,9 +1062,8 @@ i.down {
 .donut svg {
   display: block;
   overflow: visible;
-  transform: rotate(-90deg);
 }
-.donut circle {
+.donut :is(path, circle) {
   fill: none;
   stroke: var(--vivid, var(--soft));
   stroke-width: 11;
@@ -1074,7 +1073,7 @@ i.down {
 .donut .track {
   stroke: var(--wash);
 }
-.donut svg:has(circle:not(.track):hover) circle:not(.track, :hover) {
+.donut svg:has(path:hover) path:not(:hover) {
   opacity: 0.35;
 }
 .donut p {

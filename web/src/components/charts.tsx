@@ -37,6 +37,38 @@ function shortRules(rules: string[]) {
   });
 }
 
+// The pieces of a ring, in hundredths of it: from where to where. None is too
+// thin to be seen, which the larger ones make room for, and what had nothing
+// has none.
+const gap = 0.8, thinnest = 0.8;
+function arcs(sizes: number[]) {
+  const whole = sizes.reduce((sum, n) => sum + n, 0);
+  const some = sizes.filter((n) => n > 0);
+  if (some.length < 2) return sizes.map((n) => (n > 0 ? { from: 0, to: 100 } : undefined));
+  const least = gap + thinnest;
+  const thin = (n: number) => (100 * n) / whole < least;
+  const large = some.filter((n) => !thin(n)).reduce((sum, n) => sum + n, 0);
+  const room = 100 - some.filter(thin).length * least;
+  let at = 0;
+  return sizes.map((n) => {
+    if (n <= 0) return;
+    const from = at;
+    at += thin(n) ? least : (room * n) / large;
+    return { from: from + gap / 2, to: at - gap / 2 };
+  });
+}
+function arcPath({ from, to }: { from: number; to: number }) {
+  const spot = (part: number) => {
+    const angle = (part / 50 - 0.5) * Math.PI;
+    return `${50 + 42 * Math.cos(angle)} ${50 + 42 * Math.sin(angle)}`;
+  };
+  const turn = (end: number, far: 0 | 1) => `A42 42 0 ${far} 1 ${spot(end)}`;
+  // An arc that ends where it begins would be none at all.
+  return to - from >= 100
+    ? `M${spot(0)}${turn(50, 0)}${turn(100, 0)}Z`
+    : `M${spot(from)}${turn(to, to - from > 50 ? 1 : 0)}`;
+}
+
 // Which policy groups, outbounds or rules carried the traffic.
 export function Share({ title, by }: { title: string; by: "group" | "route" | "rule" }) {
   const { flows } = useAudit();
@@ -65,7 +97,7 @@ export function Share({ title, by }: { title: string; by: "group" | "route" | "r
       up: rest.reduce((sum, r) => sum + r.up, 0),
       down: rest.reduce((sum, r) => sum + r.down, 0),
     });
-  let from = 0;
+  const ring = arcs(parts.map(size));
   return (
     <section className="panel">
       <header className="section-head">
@@ -75,30 +107,19 @@ export function Share({ title, by }: { title: string; by: "group" | "route" | "r
         <div className="donut">
           <svg viewBox="0 0 100 100" aria-hidden>
             <circle className="track" cx="50" cy="50" r="42" />
-            {parts.map((p) => {
-              const length = (100 * size(p)) / (whole || 1);
-              const start = from;
-              from += length;
-              const gap = parts.length > 1 ? 0.8 : 0;
-              return (
-                <circle
-                  key={p.key}
-                  className={p.hue}
-                  cx="50"
-                  cy="50"
-                  r="42"
-                  pathLength="100"
-                  strokeDasharray={`${Math.max(0.4, length - gap)} 100`}
-                  strokeDashoffset={-start}
-                  {...on(
-                    <>
-                      <b>{p.name}</b>
-                      <Amounts of={p} />
-                    </>,
-                  )}
-                />
-              );
-            })}
+            {parts.map((p, i) => ring[i] && (
+              <path
+                key={p.key}
+                className={p.hue}
+                d={arcPath(ring[i])}
+                {...on(
+                  <>
+                    <b>{p.name}</b>
+                    <Amounts of={p} />
+                  </>,
+                )}
+              />
+            ))}
           </svg>
           <p>
             <strong>{percent(size(parts[0]), whole)}</strong>
