@@ -626,8 +626,11 @@ main {
   .shares .share {
     display: grid;
     grid-template-columns: clamp(92px, 30%, 172px) minmax(0, 1fr);
-    gap: 16px;
+    gap: 0 16px;
     align-items: center;
+  }
+  .others {
+    grid-column: 2;
   }
   .shares .donut {
     width: auto;
@@ -638,6 +641,9 @@ main {
   .shares .share {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
+  }
+  .others {
+    grid-column: 1;
   }
   .shares .donut {
     width: 132px;
@@ -1115,8 +1121,33 @@ i.down {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.share li:hover a {
+.share li:hover :is(a, button) {
   color: var(--blue);
+}
+.share button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.share button > svg {
+  transition: transform 0.15s;
+}
+.share button[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+/* Many of them scroll. The bar is beside the rows, which stay as wide as those
+   above. */
+.others {
+  container-type: inline-size;
+}
+.others ul {
+  max-height: 280px;
+  margin-right: -12px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.others li {
+  width: 100cqw;
 }
 .share li b {
   margin-left: auto;

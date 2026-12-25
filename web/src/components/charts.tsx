@@ -69,25 +69,27 @@ function arcPath({ from, to }: { from: number; to: number }) {
     : `M${spot(from)}${turn(to, to - from > 50 ? 1 : 0)}`;
 }
 
-// Which policy groups, outbounds or rules carried the traffic.
+// Which policy groups, outbounds or rules carried the traffic: the five with the
+// most of it, and all the others as one until they are asked for.
 export function Share({ title, by }: { title: string; by: "group" | "route" | "rule" }) {
   const { flows } = useAudit();
   const { on, note } = useNote();
+  const [open, toggle] = useState(false);
   const all = busiest(groupBy(flows, by));
   const whole = all.reduce((sum, r) => sum + size(r), 0);
-  const rows = all.slice(0, all.length > 6 ? 5 : 6);
+  const rows = all.slice(0, 5);
   const rest = all.slice(rows.length);
-  const keys = rows.map((r) => r.name);
-  const hues = huesOf(by, keys);
-  const names = by === "rule" ? shortRules(all.map((r) => r.name)) : keys.map((k) => k || "Unknown");
-  const parts = rows.map((r, i) => ({
+  const hues = huesOf(by, rows.map((r) => r.name));
+  const names = by === "rule" ? shortRules(all.map((r) => r.name)) : all.map((r) => r.name || "Unknown");
+  const each = all.map((r, i) => ({
     key: r.name,
     name: names[i],
-    hue: hues[i],
+    hue: i < rows.length ? hues[i] : "rest",
     href: r.name ? link("Connections", { params: { [by]: r.name } }) : undefined,
     up: r.up,
     down: r.down,
   }));
+  const parts = each.slice(0, rows.length);
   if (rest.length)
     parts.push({
       key: "\0rest",
@@ -97,6 +99,23 @@ export function Share({ title, by }: { title: string; by: "group" | "route" | "r
       up: rest.reduce((sum, r) => sum + r.up, 0),
       down: rest.reduce((sum, r) => sum + r.down, 0),
     });
+  const row = (p: (typeof parts)[number]) => (
+    <li key={p.key} className={p.hue}>
+      <i />
+      {p.key === "\0rest" ? (
+        <button type="button" className="cover" aria-expanded={open} onClick={() => toggle(!open)}>
+          {p.name}
+          <ChevronDown size={14} aria-hidden />
+        </button>
+      ) : p.href ? (
+        <a className="cover" href={p.href} title={p.key}>{p.name}</a>
+      ) : (
+        <span>{p.name}</span>
+      )}
+      <b>{percent(size(p), whole)}</b>
+      <span className="sub">{bytes(size(p))}</span>
+    </li>
+  );
   const ring = arcs(parts.map(size));
   return (
     <section className="panel">
@@ -126,16 +145,12 @@ export function Share({ title, by }: { title: string; by: "group" | "route" | "r
             <span className="sub">{parts[0].name}</span>
           </p>
         </div>
-        <ul>
-          {parts.map((p) => (
-            <li key={p.key} className={p.hue}>
-              <i />
-              {p.href ? <a className="cover" href={p.href} title={p.key}>{p.name}</a> : <span>{p.name}</span>}
-              <b>{percent(size(p), whole)}</b>
-              <span className="sub">{bytes(size(p))}</span>
-            </li>
-          ))}
-        </ul>
+        <ul>{parts.map(row)}</ul>
+        {open && rest.length > 0 && (
+          <div className="others">
+            <ul>{each.slice(rows.length).map(row)}</ul>
+          </div>
+        )}
         {note}
       </div>
     </section>
