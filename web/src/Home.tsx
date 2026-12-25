@@ -116,7 +116,6 @@ export function Overview() {
       {off && <NoConnections />}
       {flows.length > 0 && (
         <>
-          <Paths />
           <div className="shares">
             <div>
               <Share title="Policy groups" by="group" />
@@ -124,6 +123,7 @@ export function Overview() {
               <Share title="Rules" by="rule" />
             </div>
           </div>
+          <Paths />
           <Rhythm />
         </>
       )}
