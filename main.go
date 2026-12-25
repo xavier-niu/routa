@@ -203,41 +203,39 @@ func (s *server) handler() http.Handler {
 		}
 		return now, min(seconds, longest)
 	}
-	step := func(r *http.Request, seconds int64) int64 {
-		step, _ := strconv.ParseInt(r.URL.Query().Get("step"), 10, 64)
-		if step < 1 || seconds/step > 400 {
-			step = max(1, seconds/60)
-		}
-		return step
-	}
-	route("GET /api/{id}/openings", func(w http.ResponseWriter, r *http.Request, n *node) {
-		if n.cfg.Connections != "record" {
-			send(w, openings{Points: []int64{}}, nil)
-			return
-		}
-		end, seconds := span(r, time.Now())
-		data, err := n.connectionsDB.openings(r.Context(), n.cfg.ID, r.URL.Query().Get("device"), end, seconds, step(r, seconds))
-		send(w, data, err)
-	})
-	route("GET /api/{id}/history", func(w http.ResponseWriter, r *http.Request, n *node) {
-		end, seconds := span(r, time.Now().Add(-time.Second))
-		if device := r.URL.Query().Get("device"); device != "" {
-			data, err := n.trafficDB.deviceHistory(r.Context(), n.cfg.ID, device, end, seconds, step(r, seconds))
-			send(w, data, err)
-			return
-		}
-		data, err := n.trafficDB.history(r.Context(), n.cfg.ID, end, seconds, step(r, seconds))
-		send(w, data, err)
-	})
-	route("GET /api/{id}/amounts", func(w http.ResponseWriter, r *http.Request, n *node) {
+	// Where the bars of a chart end. The dashboard says it, as hours and days
+	// begin where its reader is.
+	cuts := func(r *http.Request) []int64 {
 		var cuts []int64
 		for _, c := range strings.Split(r.URL.Query().Get("cuts"), ",") {
 			if t, err := strconv.ParseInt(c, 10, 64); err == nil && len(cuts) < 100 {
 				cuts = append(cuts, t)
 			}
 		}
+		return cuts
+	}
+	route("GET /api/{id}/openings", func(w http.ResponseWriter, r *http.Request, n *node) {
+		if n.cfg.Connections != "record" {
+			send(w, openings{Edges: []int64{}, Counts: []int64{}}, nil)
+			return
+		}
+		end, seconds := span(r, time.Now())
+		data, err := n.connectionsDB.openings(r.Context(), n.cfg.ID, r.URL.Query().Get("device"), end, seconds, cuts(r))
+		send(w, data, err)
+	})
+	route("GET /api/{id}/amounts", func(w http.ResponseWriter, r *http.Request, n *node) {
 		end, seconds := span(r, time.Now().Add(-time.Second))
-		data, err := n.trafficDB.amounts(r.Context(), n.cfg.ID, r.URL.Query().Get("device"), end, seconds, cuts)
+		parts := cuts(r)
+		// The last minute is cut by the clock of the server, as the one of the
+		// browser may be seconds off. All bars but the last are whole.
+		if step, _ := strconv.ParseInt(r.URL.Query().Get("step"), 10, 64); step > 0 && seconds/step <= 100 {
+			last := end.Unix() - end.Unix()%step
+			seconds = end.Unix() - last + 1 + (seconds-1)/step*step
+			for t := last; t > end.Unix()-seconds; t -= step {
+				parts = append(parts, t)
+			}
+		}
+		data, err := n.trafficDB.amounts(r.Context(), n.cfg.ID, r.URL.Query().Get("device"), end, seconds, parts)
 		send(w, data, err)
 	})
 	route("GET /api/{id}/connections", func(w http.ResponseWriter, r *http.Request, n *node) {

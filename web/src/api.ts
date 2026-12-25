@@ -52,14 +52,9 @@ export type Group = {
   selected: string;
   items?: { tag: string; type: string; urlTestDelay?: number }[];
 };
-export type Chart = {
-  Points: { up: number; down: number; samples: number }[];
-  Up: number;
-  Down: number;
-  Start: number;
-  Width: number;
-};
-export type Openings = { Points: number[]; Total: number; Start: number; Width: number; From: number; End: number };
+// Edges are in seconds, one more than there are bars between them.
+export type Amounts = { Edges: number[]; Bars: { Up: number; Down: number; Samples: number }[] };
+export type Openings = { Edges: number[]; Counts: number[]; Total: number };
 export const date = (ms: number) =>
   new Date(ms).toLocaleString(undefined, {
     month: "short",

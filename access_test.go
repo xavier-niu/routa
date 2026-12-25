@@ -567,19 +567,22 @@ func TestRangeOfRequest(t *testing.T) {
 	b.call("POST", "/api/login", adminLogin, 200)
 	b.call("POST", "/api/manage", `{"id":"tokyo","name":"Tokyo","address":"127.0.0.1:1","tls":true,"secret":"testing","connections":"record"}`, 200)
 	now := time.Now().Unix()
-	for query, want := range map[string][2]int64{ // seconds covered, points
-		"seconds=3600&step=60":                                 {3600, 61},
-		"seconds=21600&step=300":                               {21600, 73},
-		fmt.Sprintf("from=%d&to=%d&step=60", 1000*60, 1010*60): {600, 10},
-		fmt.Sprintf("from=%d&to=%d&step=60", now-600, now+600): {601, 11},
-		"seconds=5":    {60, 60},
-		"from=9&to=3":  {60, 60},
-		"seconds=junk": {60, 60},
+	for query, want := range map[string][2]int64{ // seconds covered, parts
+		"openings?seconds=3600": {3600, 1},
+		fmt.Sprintf("openings?from=%d&to=%d&cuts=60300,x,60120", 1000*60, 1010*60): {600, 3},
+		fmt.Sprintf("openings?from=%d&to=%d&cuts=%d", now-600, now+600, now-60):    {601, 2},
+		"openings?seconds=5":              {60, 1},
+		"openings?from=9&to=3":            {60, 1},
+		"openings?seconds=junk&cuts=junk": {60, 1},
+		"amounts?seconds=60&step=1":       {60, 60},
+		"amounts?seconds=60&step=2":       {60, 30},
+		"amounts?seconds=9999&step=1":     {9999, 1}, // too many
 	} {
-		var v openings
-		check(t, json.Unmarshal([]byte(b.call("GET", "/api/tokyo/openings?"+query, "", 200)), &v))
-		if v.End-v.From+1 != want[0] && v.End-v.From+1 != want[0]+1 || int64(len(v.Points)) < want[1]-1 || int64(len(v.Points)) > want[1]+1 {
-			t.Error(query, v.End-v.From+1, len(v.Points), want)
+		var v struct{ Edges, Counts, Bars []any }
+		check(t, json.Unmarshal([]byte(b.call("GET", "/api/tokyo/"+query, "", 200)), &v))
+		first, last := v.Edges[0].(float64), v.Edges[len(v.Edges)-1].(float64)
+		if off := int64(last-first) - want[0]; off < -1 || off > 1 || int64(len(v.Counts)+len(v.Bars)) != want[1] || int64(len(v.Edges)) != want[1]+1 {
+			t.Error(query, last-first, len(v.Edges), want)
 		}
 	}
 }

@@ -507,17 +507,18 @@ func TestOpenings(t *testing.T) {
  VALUES('a',?,?,?,?,'','','','','',0,0),('b',?,?,0,'','','','','','',0,0)`, i, started, started*(i%2), fmt.Sprintf("10.0.0.1%.*s:5", i%2, "0"), i, started)
 		check(t, err)
 	}
-	v, err := s.openings(t.Context(), "a", "", now, 3600, 600)
+	cuts := []int64{now.Unix() - 600, now.Unix() - 1200, now.Unix() - 1200, now.Unix() + 9, now.Unix() - 9999}
+	v, err := s.openings(t.Context(), "a", "", now, 3600, cuts)
 	check(t, err)
-	if v.Total != 60 || v.Start%600 != 0 || len(v.Points) != 7 || v.Points[3] != 10 || v.End != now.Unix() {
+	if v.Total != 60 || !slices.Equal(v.Counts, []int64{39, 10, 11}) || v.Edges[0] != now.Unix()-3599 || v.Edges[3] != now.Unix()+1 {
 		t.Fatal(v)
 	}
-	if one, err := s.openings(t.Context(), "a", "10.0.0.1", now, 3600, 600); err != nil || one.Total != 30 || one.Points[3] != 5 {
+	if one, err := s.openings(t.Context(), "a", "10.0.0.1", now, 3600, cuts); err != nil || one.Total != 30 || one.Counts[1] != 5 {
 		t.Fatal(one, err)
 	}
-	h, err := s.history(t.Context(), "a", now, 3600, 600)
+	h, err := s.amounts(t.Context(), "a", "", now, 3600, cuts)
 	check(t, err)
-	if h.Start != v.Start || len(h.Points) != len(v.Points) {
+	if !slices.Equal(h.Edges, v.Edges) {
 		t.Fatal("the two charts do not line up")
 	}
 }
@@ -650,22 +651,25 @@ func TestDeviceUsage(t *testing.T) {
 		_, err = s.Exec("INSERT INTO traffic(node,second,up,down) VALUES('a',?,100,100)", end-i)
 		check(t, err)
 	}
-	h, err := s.deviceHistory(t.Context(), "a", "fd7a::1", now, 3*3600, 60)
-	check(t, err)
-	if h.Up != 36007 || h.Down != 6 || h.Width != 60 {
-		t.Fatal(h.Up, h.Down, h.Width)
+	minutes := func(seconds, each int64) (cuts []int64) {
+		for t := end - end%each; t > end-seconds; t -= each {
+			cuts = append(cuts, t)
+		}
+		return cuts
 	}
-	steady := 0
-	for _, p := range h.Points {
-		if p.Up >= 59 && p.Up <= 61 {
+	h, err := s.amounts(t.Context(), "a", "fd7a::1", now, 3*3600, minutes(3*3600, 120))
+	check(t, err)
+	steady, up := 0, int64(0)
+	for _, b := range h.Bars {
+		up += b.Up
+		if b.Up >= 119*60 && b.Up <= 121*60 {
 			steady++
 		}
 	}
-	if steady < 8 || steady > 10 {
-		t.Fatal("not spread evenly", steady)
+	if steady < 4 || steady > 5 || up != 36007 {
+		t.Fatal("not spread evenly", steady, up)
 	}
 	// Half of it was before the oldest time that is kept.
-	var up int64
 	check(t, s.QueryRow("SELECT sum(up) FROM usage WHERE device='10.0.0.4'").Scan(&up))
 	if up < 540_000_000 || up > 560_000_000 {
 		t.Fatal(up)
@@ -673,13 +677,10 @@ func TestDeviceUsage(t *testing.T) {
 	// From now on it is recorded as it happens.
 	check(t, s.use("a", now.Add(-40*time.Second), map[string][2]int64{"10.0.0.1": {30, 3000}, "10.0.0.10": {1, 1}}))
 	check(t, s.use("a", now.Add(-40*time.Second), map[string][2]int64{"10.0.0.1": {30, 0}}))
-	h, err = s.deviceHistory(t.Context(), "a", "10.0.0.1", now, 900, 1)
+	h, err = s.amounts(t.Context(), "a", "10.0.0.1", now, 900, minutes(900, 30))
 	check(t, err)
-	if h.Up != 60 || h.Down != 3009 || h.Width != 30 || h.Start%30 != 0 || len(h.Points) != int((end-h.Start)/30+1) {
-		t.Fatal(h.Up, h.Down, h.Width, len(h.Points))
-	}
-	if p := h.Points[(end-40-h.Start)/30]; p.Up != 2 || p.Samples != 30 {
-		t.Fatal(p)
+	if i := slices.Index(h.Edges, (end-40)/30*30); i < 0 || h.Bars[i] != (amount{60, 3009, 30}) || h.Edges[0]%30 != 0 {
+		t.Fatal(i, h)
 	}
 	// Cut into parts, all of it is still there.
 	cuts := []int64{end - 1000, end - 5000, end - 5000, end + 9, end - 99999, end - 1234}

@@ -1,7 +1,6 @@
 import { ZoomIn } from "lucide-react";
 import {
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -9,77 +8,94 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { usePoll, type Chart, type NodeInfo, type Openings } from "./api";
+import { usePoll, type Amounts, type NodeInfo, type Openings } from "./api";
+import { useWidth } from "./components/chart";
 import { Button } from "./components/ui/button";
 import { useAudit } from "./data";
 import { bytes, duration, speed } from "./format";
 import { useMedia } from "./hooks";
-import { between, isPast, parseRange, queryOf, spanName } from "./range";
+import { between, isPast, parseRange, queryOf, spanName, stamp } from "./range";
 
-// Seconds per point: round times, and as many points as the chart has room for.
-const widths = [1, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 10800, 21600, 28800, 86400];
-const widthOf = (seconds: number, points: number) =>
-  widths.find((w) => seconds / w <= points) ?? 86400;
+const day = 86400;
 const every = (range: string) => {
   const { seconds } = parseRange(range);
   if (range === "60") return 1000;
   if (isPast(range)) return 3600_000;
-  return seconds < 86400 ? 5000 : seconds <= 604800 ? 30_000 : 300_000;
+  return seconds < day ? 5000 : seconds <= 7 * day ? 30_000 : 300_000;
 };
 
+// Seconds in a bar: as many bars as there is room for, and whole days once
+// there are enough of them.
+const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, day];
+const stepOf = (seconds: number, big: boolean, least: number) =>
+  seconds > (big ? 8 : 4) * day
+    ? day
+    : (steps.find((s) => s >= least && seconds / s <= (big ? 96 : 31)) ?? day);
+
+// Where one bar ends and the next begins, by the clock of this browser: a day
+// can have 23 or 25 hours.
+function cutsOf(from: number, to: number, step: number) {
+  const t = new Date(from);
+  if (step < 3600) {
+    const hour = t.setMinutes(0, 0, 0);
+    t.setTime(hour + Math.floor((from - hour) / step / 1000) * step * 1000);
+  } else t.setHours(Math.floor(t.getHours() / (step / 3600)) * (step / 3600), 0, 0, 0);
+  const cuts: number[] = [];
+  for (;;) {
+    if (step < 3600) t.setTime(t.getTime() + step * 1000);
+    else t.setHours(t.getHours() + step / 3600);
+    if (t.getTime() >= to) return cuts;
+    if (t.getTime() > from) cuts.push(t.getTime() / 1000);
+  }
+}
+
 // The axis tops out on a round number of the unit people read, and so is half.
-export function ceiling(peak: number, least: number) {
+type Scale = { max: number; tick: (part: number) => string };
+function ceiling(peak: number, least: number) {
   if (peak <= least) return least;
   const unit = 10 ** Math.floor(Math.log10(peak));
   return ([1, 1.4, 2, 3, 4, 6, 8].find((s) => s * unit >= peak) ?? 10) * unit;
 }
-// A smooth line through every point that never overshoots them (a monotone
-// cubic), so a peak on the chart is a peak that was measured.
-function curve(from: number, y: number[]) {
-  const rise = y.slice(1).map((v, i) => v - y[i]);
-  const slope = y.map((_, i) => {
-    const a = rise[i - 1] ?? rise[i],
-      b = rise[i] ?? a;
-    return a * b > 0 ? (2 * a * b) / (a + b) : 0;
-  });
-  return y
-    .slice(1)
-    .reduce(
-      (d, v, i) =>
-        d +
-        `C${from + i + 1 / 3} ${y[i] + slope[i] / 3} ${from + i + 2 / 3} ${v - slope[i + 1] / 3} ${from + i + 1} ${v}`,
-      `M${from} ${y[0]}`,
-    );
+const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+function ofBytes(peak: number): Scale {
+  // 1,000 KB is on the way to 1 MB, not to 1,400 KB.
+  const k = Math.max(1, Math.min(units.length - 1, Math.floor(Math.log2(peak * 1.024) / 10)));
+  const top = ceiling(peak / 1024 ** k, 1);
+  return { max: top * 1024 ** k, tick: (part) => `${+(top * part).toFixed(2)} ${units[k]}` };
 }
-const tick = (n: number) => speed(n).replace(/\.0+ |(\.\d*[1-9])0+ /, "$1 ");
+function ofCount(peak: number): Scale {
+  const max = ceiling(peak, 4);
+  return { max, tick: (part) => (max * part).toLocaleString() };
+}
 
-const two = (n: number) => String(n).padStart(2, "0");
-const clock = (d: Date) => two(d.getHours()) + ":" + two(d.getMinutes());
-const day = (d: Date) =>
-  d.toLocaleString(undefined, { month: "short", day: "numeric" });
-
-// Round times along the bottom, clear of "Now" at the end.
-const minute = 60_000;
-const intervals = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720].map((m) => m * minute);
-function hours(chart: { Start: number; Width: number; Points: unknown[] }, now: boolean) {
-  const from = chart.Start * 1000;
-  const span = chart.Width * chart.Points.length * 1000;
-  const step = intervals.find((s) => span / s <= 7.2);
-  const at = new Date(from);
-  at.setHours(0, 0, 0, 0);
-  if (step) at.setTime(at.getTime() + Math.floor((from - at.getTime()) / step) * step);
-  const days = Math.ceil(span / (7.5 * 86400_000));
-  const found: { left: number; text: string }[] = [];
-  while (at.getTime() < from + span) {
-    const left = (100 * (at.getTime() - from)) / span;
-    // Over more than a day, midnight says which day begins.
-    const date = !step || (span > 36 * 60 * minute && !at.getHours() && !at.getMinutes());
-    if (left > 6 && left < (now ? 87 : 96)) found.push({ left, text: date ? day(at) : clock(at) });
-    if (step && step < 120 * minute) at.setTime(at.getTime() + step);
-    else if (step) at.setHours(at.getHours() + step / (60 * minute));
-    else at.setDate(at.getDate() + days);
+// Names of the times that fit below the bars.
+function labelsOf(edges: number[], step: number, width: number) {
+  const starts = edges.slice(0, -1).map((t) => new Date(t * 1000));
+  const room = Math.max(3, Math.floor(width / 72));
+  const date = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (step === day) {
+    const each = Math.ceil(starts.length / room);
+    return starts.map((d, i) => ((starts.length - 1 - i) % each ? "" : date(d)));
   }
-  return found;
+  const all = starts.length * step;
+  const minutes = [1, 2, 5, 10, 15, 20, 30, 60, 120, 180, 240, 360, 720, 1440];
+  const apart = minutes.find((m) => (m * 60) % step === 0 && all / 60 / m <= room) ?? 1440;
+  return starts.map((d) => {
+    if (d.getSeconds() || (d.getHours() * 60 + d.getMinutes()) % apart) return "";
+    // Over more than a day, midnight says which day begins.
+    return all > 25 * 3600 && !d.getHours() && !d.getMinutes()
+      ? date(d)
+      : d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
+  });
+}
+
+// The time of one bar: "15:00 – 16:00", "Dec 23, 18:00 – 24:00" or "Dec 23".
+function barName(from: number, to: number) {
+  const [a, b] = [new Date(from * 1000), new Date(to * 1000)];
+  const midnight = (d: Date) => !d.getHours() && !d.getMinutes() && !d.getSeconds();
+  if (!midnight(b) || to - from > 25 * 3600) return spanName(+a, +b);
+  if (midnight(a)) return a.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  return stamp(+a, a.getSeconds() > 0) + " – 24:00";
 }
 
 // The amount leads and its unit follows.
@@ -94,37 +110,51 @@ type Line = {
   total: string;
   now?: string;
 };
-type Series = {
-  Start: number;
-  Width: number;
-  Points: ({ samples: number } & Record<string, number>)[];
-};
+// How much of each there was between two of the edges.
+type Series = { Edges: number[]; Bars: (Record<string, number> & { none?: number })[] };
 
 type Chosen = { node: NodeInfo; range: string; device?: string; big?: boolean };
 
-// Follows a poll. The last range stays, dimmed, until the next one is there.
-// "least" is the shortest time that is recorded, in seconds.
-function useSeries<T>(what: string, { node, range: wanted, device = "", big }: Chosen, least = 1) {
+// Follows a poll. The last bars stay, dimmed, until those of another range or
+// device are there. "least" is the shortest time that is recorded, in seconds.
+function useBars<T>(what: string, { node, range: wanted, device = "", big = false }: Chosen, least = 1) {
   const phone = useMedia("(max-width: 639px)");
-  const step = Math.max(least, widthOf(parseRange(wanted).seconds, big && !phone ? 340 : 90));
+  const { seconds, from, to } = parseRange(wanted);
+  const step = wanted === "60" ? (big && !phone ? 1 : 2) : stepOf(seconds, big && !phone, least);
+  const now = Date.now();
+  const parts = wanted === "60"
+    ? "step=" + step
+    : "cuts=" + cutsOf(from ?? now - seconds * 1000, Math.min(to ?? now, now), step);
   const { data: fresh, error } = usePoll<T>(
-    `${node.ID}/${what}?${queryOf(wanted)}&step=${step}${device && "&device=" + encodeURIComponent(device)}`,
+    `${node.ID}/${what}?${queryOf(wanted)}&${parts}${device && "&device=" + encodeURIComponent(device)}`,
     every(wanted),
     false,
     60_000,
   );
-  const kept = useRef<{ range: string; device: string; data: T }>(undefined);
-  if (fresh) kept.current = { range: wanted, device, data: fresh };
-  return { ...kept.current, busy: !fresh && !!kept.current, failed: !!error && !fresh };
+  const kept = useRef<{ range: string; device: string; step: number; data: T }>(undefined);
+  if (fresh) kept.current = { range: wanted, device, step, data: fresh };
+  const old = kept.current;
+  return {
+    ...old,
+    busy: !fresh && !!old && (old.range !== wanted || old.device !== device),
+    failed: !!error && !fresh,
+  };
 }
 
 // Devices are recorded in slots of this many seconds.
 const usageSlot = 30;
 export function TrafficChart(chosen: Chosen) {
   const { node, range: wanted, device, big = false } = chosen;
-  const { data, range, device: shown, busy, failed } = useSeries<Chart>("history", chosen, device ? usageSlot : 1);
+  const { data, failed, ...rest } = useBars<Amounts>("amounts", chosen, device ? usageSlot : 1);
   const past = isPast(wanted);
   const { data: speeds } = usePoll<Record<string, [up: number, down: number]>>(node.ID + "/speeds/devices", 2000, !device || past);
+  const series = useMemo(
+    () => data && {
+      Edges: data.Edges,
+      Bars: data.Bars.map((b) => ({ up: b.Up, down: b.Down, none: +!(b.Samples || b.Up + b.Down) })),
+    },
+    [data],
+  );
   if (failed)
     return <p className="notice">Couldn’t load traffic history. Retrying…</p>;
   const live = node.Online && node.Status?.trafficAvailable && !past;
@@ -132,21 +162,19 @@ export function TrafficChart(chosen: Chosen) {
   const now = device
     ? speeds && (speeds[device] ?? [0, 0])
     : [node.Status?.uplink ?? 0, node.Status?.downlink ?? 0];
+  const sum = (by: "up" | "down") =>
+    series ? bytes(series.Bars.reduce((all, b) => all + b[by], 0)) : "—";
   return (
     <Plot
-      label="Sent (TX) and received (RX) rates."
-      data={data}
-      of={shown}
-      range={range}
-      busy={busy}
+      {...rest}
+      label="Sent (TX) and received (RX)."
+      data={series}
       big={big}
-      unit={1e6 / 8}
-      least={0.04}
-      format={speed}
-      tick={tick}
+      scaleOf={ofBytes}
+      format={bytes}
       lines={[
-        { by: "up", name: "TX", total: data ? bytes(data.Up) : "—", now: live && now ? speed(now[0]) : "" },
-        { by: "down", name: "RX", total: data ? bytes(data.Down) : "—", now: live && now ? speed(now[1]) : "" },
+        { by: "up", name: "TX", total: sum("up"), now: live && now ? speed(now[0]) : "" },
+        { by: "down", name: "RX", total: sum("down"), now: live && now ? speed(now[1]) : "" },
       ]}
     />
   );
@@ -155,23 +183,12 @@ export function TrafficChart(chosen: Chosen) {
 export function ConnectionsChart(chosen: Chosen) {
   const { node, range: wanted, device, big = false } = chosen;
   const { flows } = useAudit();
-  const { data, range, device: shown, busy, failed } = useSeries<Openings>("openings", chosen);
+  const { data, failed, ...rest } = useBars<Openings>("openings", chosen);
   const open = device
     ? flows.reduce((sum, f) => sum + (f.device === device && !f.Ended ? (f.N ?? 1) : 0), 0)
     : (node.Status?.connectionsIn ?? 0);
   const series = useMemo(
-    () =>
-      data && {
-        ...data,
-        // Per minute, so that both sizes show the same scale. The first and the
-        // last step can be short; too little of one says nothing yet.
-        Points: data.Points.map((n, i) => {
-          const at = data.Start + i * data.Width;
-          const covered =
-            Math.min(data.End + 1, at + data.Width) - Math.max(data.From, at);
-          return { opened: (n * 60) / covered, samples: covered * 2 < data.Width ? 0 : 1 };
-        }),
-      },
+    () => data && { Edges: data.Edges, Bars: data.Counts.map((opened) => ({ opened })) },
     [data],
   );
   if (failed)
@@ -179,16 +196,12 @@ export function ConnectionsChart(chosen: Chosen) {
   const whole = (n: number) => n.toLocaleString();
   return (
     <Plot
-      label="Connections opened over time."
+      {...rest}
+      label="Connections opened."
       data={series}
-      of={shown}
-      range={range}
-      busy={busy}
       big={big}
-      unit={1}
-      least={4}
-      format={(_, i) => whole(data?.Points[i] ?? 0)}
-      tick={(n) => whole(n) + "/min"}
+      scaleOf={ofCount}
+      format={whole}
       lines={[
         {
           by: "opened",
@@ -204,26 +217,24 @@ export function ConnectionsChart(chosen: Chosen) {
 function Plot({
   label,
   data,
-  of: subject = "",
+  device = "",
   range = "",
+  step = 0,
   busy,
   big,
-  unit,
-  least,
+  scaleOf,
   format,
-  tick,
   lines,
 }: {
   label: string;
   data?: Series;
-  of?: string; // the device, for a scale of its own
+  device?: string; // for a scale of its own
   range?: string;
+  step?: number; // seconds in a bar
   busy: boolean;
   big: boolean;
-  unit: number; // on the axis, in what the points count
-  least: number; // the axis goes up to, in that unit
-  format: (n: number, at: number) => string; // for the time pointed at
-  tick: (n: number) => string;
+  scaleOf: (peak: number) => Scale;
+  format: (n: number) => string;
   lines: Line[];
 }) {
   const { setRange } = useAudit();
@@ -234,6 +245,7 @@ function Plot({
   const press = useRef<{ x: number; at: number; mouse: boolean }>(undefined);
   const dismissed = useRef(false);
   const plot = useRef<HTMLDivElement>(null);
+  const [measure, width] = useWidth<HTMLDivElement>();
   const asking = !!part?.ask;
   useEffect(() => {
     if (!asking) return;
@@ -241,25 +253,25 @@ function Plot({
     document.addEventListener("pointerdown", away);
     return () => document.removeEventListener("pointerdown", away);
   }, [asking]);
-  const fade = useId();
   const [only, focus] = useState<string>();
-  const points = data?.Points ?? [];
+  const bars = data?.Bars ?? [];
+  const edges = data?.Edges ?? [];
+  const barAt = (time: number) => Math.max(0, edges.filter((t) => t <= time).length - 1);
   const shown = lines.filter((s) => !only || s.by === only);
-  const most = Math.max(0, ...points.flatMap((p) => shown.map((s) => p[s.by])));
+  const sum = (bar: Record<string, number>) => shown.reduce((all, s) => all + bar[s.by], 0);
+  const most = Math.max(0, ...bars.map(sum));
   // The scale stays until something no longer fits or all of it is far too
   // small, or a live chart would change with every burst.
-  const scale = useRef({ of: "", max: 0 });
-  const of = `${subject} ${range} ${only} ${data?.Width}`;
-  const old = scale.current;
-  if (old.of !== of || most > old.max || most * 5 < old.max)
-    scale.current = { of, max: unit * ceiling(most / unit, least) };
-  const { max } = scale.current;
-  const last = points.length - 1;
-  const at = cursor === null ? undefined : points[cursor];
-  const { seconds, to: fixed } = parseRange(range);
-  const start = (data?.Start ?? 0) * 1000;
-  const recent = seconds <= 6 * 3600 && new Date(start).toDateString() === new Date().toDateString();
+  const kept = useRef<Scale & { of: string }>(undefined);
+  const of = `${device} ${range} ${step} ${only}`;
+  if (kept.current?.of !== of || most > kept.current.max || most * 5 < kept.current.max)
+    kept.current = { of, ...scaleOf(most) };
+  const { max, tick } = kept.current;
+  const last = bars.length - 1;
+  const at = cursor === null ? undefined : bars[cursor];
+  const { to: fixed } = parseRange(range);
   const zoomable = range !== "60" && !!data;
+  const labels = useMemo(() => labelsOf(data?.Edges ?? [], step, width), [data, step, width]);
   const zoom = ({ from, to }: { from: number; to: number }) => {
     select(undefined);
     point(null);
@@ -267,35 +279,10 @@ function Plot({
     const end = Math.min(Math.max(to, from + 60), Math.ceil(Date.now() / 1000));
     setRange(between(Math.min(from, end - 60) * 1000, end * 1000));
   };
-  const when = (i: number) => {
-    const [a, b] = [i, i + 1].map(
-      (n) => new Date(((data?.Start ?? 0) + (data?.Width ?? 1) * n) * 1000),
-    );
-    return (data?.Width ?? 0) < 60
-      ? clock(a) + ":" + two(a.getSeconds())
-      : (recent ? "" : day(a) + ", ") + clock(a) + "–" + clock(b);
-  };
-  // Unsampled time leaves a gap, so each series is one or more runs.
-  const runs = (by: string) => {
-    const found: { from: number; y: number[] }[] = [];
-    points.forEach((p, i) => {
-      if (!p.samples) return;
-      const y = 100 * (1 - p[by] / max);
-      const run = found[found.length - 1];
-      if (run && run.from + run.y.length === i) run.y.push(y);
-      else found.push({ from: i, y: [y] });
-    });
-    // One sample alone is as wide as its time.
-    return found.map(({ from, y }) =>
-      y.length > 1
-        ? { from: from + 0.5, d: curve(from + 0.5, y) }
-        : { from: from + 0.1, d: `M${from + 0.1} ${y[0]}h.8` },
-    );
-  };
   const inspect = (e: PointerEvent<HTMLDivElement>) => {
-    if (last < 1) return;
+    if (last < 0) return;
     const box = e.currentTarget.getBoundingClientRect();
-    const i = Math.floor((points.length * (e.clientX - box.left)) / box.width);
+    const i = Math.floor((bars.length * (e.clientX - box.left)) / box.width);
     const here = Math.max(0, Math.min(last, i));
     point(here);
     return here;
@@ -303,9 +290,9 @@ function Plot({
   const down = (e: PointerEvent<HTMLDivElement>) => {
     const here = inspect(e);
     const mouse = e.pointerType === "mouse";
-    if (here === undefined || !zoomable || e.button || !data) return;
+    if (here === undefined || !zoomable || e.button) return;
     dismissed.current = !!part;
-    press.current = { x: e.clientX, at: data.Start + here * data.Width, mouse };
+    press.current = { x: e.clientX, at: edges[here], mouse };
     select(undefined);
     // So that it goes on beside the chart, and ends there too.
     if (mouse) e.currentTarget.setPointerCapture(e.pointerId);
@@ -313,9 +300,10 @@ function Plot({
   const move = (e: PointerEvent<HTMLDivElement>) => {
     const here = inspect(e);
     const p = press.current;
-    if (here === undefined || !p || !data || (!part && Math.abs(e.clientX - p.x) <= 8)) return;
-    const now = data.Start + here * data.Width;
-    select({ from: Math.min(p.at, now), to: Math.max(p.at, now) + data.Width });
+    if (here === undefined || !p || (!part && Math.abs(e.clientX - p.x) <= 8)) return;
+    // Whole bars, the one it began on included.
+    const began = barAt(p.at);
+    select({ from: edges[Math.min(began, here)], to: edges[Math.max(began, here) + 1] });
   };
   const up = () => {
     const p = press.current;
@@ -329,7 +317,7 @@ function Plot({
     point(null);
     select(undefined);
   };
-  const step = (e: KeyboardEvent) => {
+  const key = (e: KeyboardEvent) => {
     if (e.key === "Escape") return cancel();
     const to = {
       ArrowLeft: (cursor ?? last + 1) - 1,
@@ -337,14 +325,19 @@ function Plot({
       Home: 0,
       End: last,
     }[e.key];
-    if (to === undefined) return;
+    if (to === undefined || last < 0) return;
     e.preventDefault();
     point(Math.max(0, Math.min(last, to)));
   };
-  const percent = (time: number) =>
-    data ? Math.max(0, Math.min(100, (100 * (time - data.Start)) / (data.Width * points.length))) : 0;
+  // Every bar is as wide as the next, however short its time.
+  const percent = (time: number) => {
+    const i = Math.min(last, barAt(time));
+    const [a, b] = [edges[i], edges[i + 1]];
+    return (100 * (i + Math.max(0, Math.min(1, (time - a) / (b - a))))) / bars.length;
+  };
   const selecting = part && press.current?.mouse;
-  const sampled = points.some((p) => p.samples);
+  const sampled = bars.some((b) => !b.none);
+  const when = (i: number) => barName(edges[i], edges[i + 1]);
   return (
     <figure className={`plot${busy ? " busy" : ""}${big ? " big" : ""}`}>
       <figcaption>
@@ -380,8 +373,8 @@ function Plot({
         tabIndex={data ? 0 : undefined}
         role="img"
         aria-label={
-          at?.samples
-            ? `${when(cursor!)}: ${shown.map((s) => `${s.name} ${format(at[s.by], cursor!)}`).join(", ")}`
+          at && !at.none
+            ? `${when(cursor!)}: ${shown.map((s) => `${s.name} ${format(at[s.by])}`).join(", ")}`
             : label + " Use the arrow keys to read values."
         }
         onPointerDown={down}
@@ -391,32 +384,29 @@ function Plot({
         onPointerCancel={cancel}
         // A tap beside the part puts it away and does nothing else.
         onClick={(e) => dismissed.current && e.stopPropagation()}
-        onKeyDown={step}
+        onKeyDown={key}
         onBlur={() => point(null)}
       >
         {[1, 0.5, 0].map((f) => (
           <span key={f} className="grid-line" style={{ top: 100 - f * 100 + "%" }}>
-            <span>{f ? tick(max * f) : "0"}</span>
+            <span>{!f ? "0" : sampled && tick(f)}</span>
           </span>
         ))}
-        {sampled && (
-          <svg viewBox={`0 0 ${points.length} 100`} preserveAspectRatio="none" aria-hidden>
-            {[...shown].reverse().map(({ by }) => (
-              <g key={by} className={"series " + by}>
-                <linearGradient id={fade + by} x2="0" y2="1">
-                  <stop />
-                  <stop offset="1" stopOpacity=".1" />
-                </linearGradient>
-                {runs(by).map((r) => (
-                  <g key={r.from}>
-                    <path className="area" fill={`url(#${fade + by})`} d={`${r.d}V100H${r.from}Z`} />
-                    <path className="trace" d={r.d} vectorEffect="non-scaling-stroke" />
-                  </g>
+        {bars.map((b, i) => (
+          <span key={edges[i]} className={i === cursor ? "slot on" : "slot"}>
+            {sum(b) > 0 && (
+              // Both directions are kept apart where they are thick enough.
+              <span
+                className={shown.some((s) => b[s.by] < max / 50) ? "bar" : "bar cut"}
+                style={{ height: (100 * sum(b)) / max + "%" }}
+              >
+                {[...shown].reverse().map((s) => b[s.by] > 0 && (
+                  <i key={s.by} className={"series " + s.by} style={{ flexGrow: b[s.by] }} />
                 ))}
-              </g>
-            ))}
-          </svg>
-        )}
+              </span>
+            )}
+          </span>
+        ))}
         {data && !sampled && <span className="no-samples">{fixed ? "No samples" : "No samples yet"}</span>}
         {part && (
           <div
@@ -437,36 +427,34 @@ function Plot({
           </Button>
         )}
         {at && cursor !== null && (
-          <div className="scrub" style={{ "--x": (100 * (cursor + 0.5)) / points.length + "%" } as CSSProperties}>
-            <i className="cursor" />
-            {at.samples > 0 &&
-              shown.map(({ by }) => (
-                <i key={by} className={"cursor-dot series " + by} style={{ top: 100 * (1 - at[by] / max) + "%" }} />
-              ))}
-            <div className={cursor > last / 2 ? "at before" : "at"} aria-hidden>
-              <b>{selecting ? spanName(part.from * 1000, part.to * 1000) : when(cursor)}</b>
-              {selecting
-                ? duration((part.to - part.from) * 1000)
-                : at.samples > 0
-                ? shown.map((s) => (
-                    <span key={s.by} className={"series " + s.by}>
-                      {s.name}
-                      <em>{format(at[s.by], cursor)}</em>
-                    </span>
-                  ))
-                : "No samples"}
-            </div>
+          <div
+            className={cursor > last / 2 ? "at before" : "at"}
+            style={{ "--x": (100 * (cursor + 0.5)) / bars.length + "%", "--half": 50 / bars.length + "%" } as CSSProperties}
+            aria-hidden
+          >
+            <b>{selecting ? spanName(part.from * 1000, part.to * 1000) : when(cursor)}</b>
+            {selecting ? (
+              duration((part.to - part.from) * 1000)
+            ) : at.none ? (
+              "No samples"
+            ) : (
+              <>
+                {shown.map((s) => (
+                  <span key={s.by} className={"series " + s.by}>
+                    {s.name}
+                    <em>{format(at[s.by])}</em>
+                  </span>
+                ))}
+                {shown.length > 1 && <span>Total<em>{format(sum(at))}</em></span>}
+              </>
+            )}
           </div>
         )}
       </div>
-      <div className="plot-axis">
-        {range === "60" && <span>1 min ago</span>}
-        {data &&
-          range !== "60" &&
-          hours(data, !fixed).map((t) => (
-            <span key={t.left} className={!fixed && t.left > 78 ? "mark-at late" : "mark-at"} style={{ left: t.left + "%" }}>{t.text}</span>
-          ))}
-        <span>{!fixed && "Now"}</span>
+      <div className="plot-axis" ref={measure} aria-hidden>
+        {range === "60"
+          ? <><span className="end">1 min ago</span><span className="end">Now</span></>
+          : labels.map((text, i) => <span key={i}><span>{text}</span></span>)}
       </div>
     </figure>
   );

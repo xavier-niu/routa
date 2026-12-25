@@ -614,13 +614,6 @@ main {
   flex-direction: column;
   margin: 0 !important;
 }
-/* Policy groups keep their size, and the bars take the height that leaves. */
-.pair .totals-plot {
-  flex: 1 0 150px;
-}
-.pair .totals ul {
-  margin-top: 0;
-}
 /* What is in them stands in the middle, whichever of the two is taller. */
 .pair .chart {
   display: flex;
@@ -794,7 +787,7 @@ main {
   white-space: nowrap;
 }
 .plot .rate::before,
-.plot .at span::before {
+.plot .at .series::before {
   content: "";
   flex: none;
   width: 9px;
@@ -824,11 +817,12 @@ main {
   line-height: 1;
   letter-spacing: -0.01em;
 }
-.plot.busy :is(svg, strong) {
+.plot.busy :is(.slot, strong) {
   opacity: 0.4;
 }
 .plot-area {
   position: relative;
+  display: flex;
   height: 224px;
   margin-right: 66px;
   cursor: crosshair;
@@ -836,30 +830,6 @@ main {
 }
 .plot.big .plot-area {
   height: clamp(190px, 58dvh, 560px);
-}
-.plot-area > svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-.trace {
-  fill: none;
-  stroke: var(--series);
-  stroke-width: 1.75px;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-/* Fades toward the bottom, and is light enough to see what is behind it. */
-.plot-area stop {
-  stop-color: var(--series);
-}
-.area {
-  opacity: 0.34;
-}
-.up .area {
-  opacity: 0.5;
 }
 .grid-line {
   position: absolute;
@@ -882,19 +852,6 @@ main {
   place-items: center;
   color: var(--ink-2);
 }
-.scrub {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-}
-.cursor {
-  position: absolute;
-  inset-block: 0;
-  left: var(--x);
-  width: 1px;
-  background: var(--soft);
-}
 /* The part of the time that is dragged over. */
 .part {
   position: absolute;
@@ -911,21 +868,12 @@ main {
   z-index: 3;
   transform: translateX(-50%);
 }
-.cursor-dot {
-  position: absolute;
-  left: var(--x);
-  width: 9px;
-  height: 9px;
-  margin: -4.5px -4px;
-  border-radius: 50%;
-  background: var(--series);
-  box-shadow: 0 0 0 2px var(--sheet);
-}
 /* On the side with more room, and always inside the chart. */
 .plot .at {
   position: absolute;
   top: 0;
-  left: min(var(--x) + 14px, 100% - 168px);
+  left: min(var(--x) + var(--half) + 8px, 100% - 168px);
+  z-index: 2;
   display: grid;
   gap: 3px;
   width: 168px;
@@ -938,7 +886,7 @@ main {
   font-variant-numeric: tabular-nums;
 }
 .plot .at.before {
-  left: max(var(--x) - 182px, 0px);
+  left: max(var(--x) - var(--half) - 176px, 0px);
 }
 .plot .at b {
   color: var(--ink);
@@ -956,76 +904,7 @@ main {
   font-style: normal;
   font-weight: 500;
 }
-.plot-axis {
-  position: relative;
-  display: flex;
-  justify-content: space-between;
-  min-height: 18px;
-  margin: 8px 66px 0 0;
-  color: var(--ink-2);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.plot-axis > :last-child {
-  margin-left: auto;
-}
-.mark-at {
-  position: absolute;
-  transform: translateX(-50%);
-  white-space: nowrap;
-}
-/* Every other time, and none that would touch "Now". */
-@container (max-width: 440px) {
-  .mark-at:nth-child(even),
-  .mark-at.late {
-    display: none;
-  }
-}
-
-/* Total traffic: what went through, hour by hour or day by day */
-.totals ul {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 20px;
-  margin: 6px 0 24px;
-  color: var(--ink-2);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-.totals li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.totals li:first-child {
-  font-size: 30px;
-  line-height: 36px;
-  letter-spacing: -0.03em;
-}
-.totals b {
-  color: var(--ink);
-  font-weight: 600;
-}
-.totals li > i,
-.totals .note .by > i {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 2.5px;
-  background: var(--series);
-}
-.totals-plot {
-  position: relative;
-  display: flex;
-  height: 200px;
-  margin-right: 66px;
-}
-.totals.busy :is(.slot, ul) {
-  opacity: 0.4;
-}
 .slot {
-  position: relative;
   display: flex;
   flex: 1;
   align-items: flex-end;
@@ -1033,10 +912,11 @@ main {
   min-width: 0;
   border-radius: 6px 6px 0 0;
 }
-.slot:hover {
+.slot.on {
   background: var(--wash);
 }
 .bar {
+  position: relative; /* before the lines behind it */
   display: flex;
   flex-direction: column-reverse;
   overflow: hidden;
@@ -1051,20 +931,26 @@ main {
   flex: 1 1 0;
   background: var(--series);
 }
-.totals-axis {
+.plot-axis {
   display: flex;
   margin: 8px 66px 0 0;
   color: var(--ink-2);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.totals-axis > span {
+.plot-axis > span {
   display: flex;
   flex: 1;
   justify-content: center;
   min-width: 0;
   height: 18px;
   white-space: nowrap;
+}
+.plot-axis > .end {
+  justify-content: flex-start;
+}
+.plot-axis > .end:last-child {
+  justify-content: flex-end;
 }
 
 /* Traffic by direction */
@@ -2982,9 +2868,6 @@ button.tile:disabled {
   .pair {
     grid-template-columns: minmax(0, 1fr);
   }
-  .pair .totals-plot {
-    flex-basis: 200px;
-  }
   .pair .share {
     display: grid;
     grid-template-columns: clamp(92px, 30%, 172px) minmax(0, 1fr);
@@ -3209,14 +3092,8 @@ button.tile:disabled {
     font-size: 25px;
     line-height: 31px;
   }
-  .totals li:first-child {
-    font-size: 25px;
-    line-height: 31px;
-  }
   .plot-area,
-  .plot-axis,
-  .totals-plot,
-  .totals-axis {
+  .plot-axis {
     margin-right: 60px;
   }
   .legend {
@@ -3392,9 +3269,6 @@ button.tile:disabled {
   .plot .at {
     transition: left 0.11s cubic-bezier(0.2, 0.8, 0.2, 1),
       top 0.11s cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  .scrub {
-    animation: appear 0.12s ease-out;
   }
   .rail nav a,
   .rail-foot button,

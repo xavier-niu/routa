@@ -167,11 +167,10 @@ decryption of instance secrets and model keys.
 
 ## Audit traffic
 
-Overview shows the traffic, how much of it there was in each hour or day, the
-path it takes from device to rule to outbound, when each device was active, and
-how the policy groups share it. Traffic, Connections and Total traffic each
-show all devices or the one you select. This needs Record for both traffic and
-connections. Point at a
+Overview shows how much traffic there was and how many connections were opened
+in each hour or day, the path the traffic takes from device to rule to outbound,
+how the policy groups share it, and when each device was active. Traffic and Connections each show all devices or the one you select.
+This needs Record for both traffic and connections. Point at a
 device, rule or outbound to follow its traffic all the way; select it to open
 the connections behind it. The charts, Devices and Sites count every connection in
 the chosen range, and every open one however long ago it started. The server
@@ -209,8 +208,9 @@ an address. Sites uses the domain or falls back to the destination address.
 When sing-box reports the app, it appears in the connection details. A
 connection can carry multiple requests.
 
-Overview charts what your devices sent (TX) and received (RX), averaged over each sampled
-interval. Gaps indicate missing samples.
+Each bar under Traffic is what your devices sent (TX) and received (RX) in that
+time, and the speed beside TX and RX is the current one. A time without a bar had
+no traffic or no samples; point at it to see which.
 
 ## MCP and Agent
 

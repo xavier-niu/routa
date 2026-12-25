@@ -133,44 +133,20 @@ func rememberUsage(db *sql.DB, now time.Time) error {
 	return tx.Commit()
 }
 
-// deviceHistory is history for one device. The samples are those of the
-// instance, so both show the same gaps.
-func (s *store) deviceHistory(ctx context.Context, node, device string, now time.Time, seconds, width int64) (history, error) {
-	width = (max(width, 1) + usageSlot - 1) / usageSlot * usageSlot
-	seconds += (now.Unix() - seconds + 1) % usageSlot // whole slots
-	h, err := s.history(ctx, node, now, seconds, width)
-	if err != nil {
-		return h, err
-	}
-	h.Up, h.Down = 0, 0
-	for i := range h.Points {
-		h.Points[i].Up, h.Points[i].Down = 0, 0
-	}
-	rows, err := s.reader.QueryContext(ctx, `SELECT (slot-?)/? AS bucket,sum(up),sum(down)
- FROM usage WHERE node=? AND device=? AND slot BETWEEN ? AND ? GROUP BY bucket`, h.Start, h.Width, node, device, now.Unix()-seconds+1, now.Unix())
-	if err != nil {
-		return h, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var i, up, down int64
-		if err = rows.Scan(&i, &up, &down); err != nil {
-			return h, err
-		}
-		h.Up += up
-		h.Down += down
-		if p := &h.Points[i]; p.Samples > 0 {
-			p.Up, p.Down = float64(up)/float64(p.Samples), float64(down)/float64(p.Samples)
+// edgesOf is where the parts of a time begin, and where the last one ends, in
+// Unix seconds: it runs from first to before end and is cut at the cuts.
+func edgesOf(first, end int64, cuts []int64) []int64 {
+	edges := []int64{first}
+	slices.Sort(cuts)
+	for _, c := range slices.Compact(cuts) {
+		if c > first && c < end {
+			edges = append(edges, c)
 		}
 	}
-	// The slot that has just begun can be a report ahead of its samples.
-	if last := &h.Points[len(h.Points)-1]; last.Samples < 5 {
-		*last = point{}
-	}
-	return h, rows.Err()
+	return append(edges, end)
 }
 
-// amounts is the traffic between each two of the edges, in Unix seconds.
+// amounts is the traffic between each two of the edges.
 type amounts struct {
 	Edges []int64
 	Bars  []amount
@@ -184,14 +160,7 @@ func (s *store) amounts(ctx context.Context, node, device string, now time.Time,
 	if device != "" {
 		first -= first % usageSlot
 	}
-	v := amounts{Edges: []int64{first}, Bars: []amount{}}
-	slices.Sort(cuts)
-	for _, c := range slices.Compact(cuts) {
-		if c > first && c < end {
-			v.Edges = append(v.Edges, c)
-		}
-	}
-	v.Edges = append(v.Edges, end)
+	v := amounts{Edges: edgesOf(first, end, cuts), Bars: []amount{}}
 	for i, from := range v.Edges[:len(v.Edges)-1] {
 		var a amount
 		to := v.Edges[i+1]

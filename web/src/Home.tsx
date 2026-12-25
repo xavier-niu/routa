@@ -3,7 +3,6 @@ import { useRef, useState, type ReactNode } from "react";
 import { Coverage, NoConnections } from "./components/audit";
 import { DevicePicker } from "./components/DevicePicker";
 import { RangePicker } from "./components/RangePicker";
-import { TotalTraffic } from "./components/TotalTraffic";
 import { GroupShare, Paths, Rhythm } from "./components/charts";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "./components/ui/dialog";
@@ -78,22 +77,20 @@ function Larger({
 }
 
 export function Overview() {
-  const { node, flows, range, ready, error } = useAudit();
+  const { node, flows, range } = useAudit();
   // Live traffic goes back a minute.
   const traffic = node.Traffic === "record" ? range : "60";
   const off = node.Connections === "off";
   // Which device had the traffic is told by the connections.
   const devices = node.Connections === "record";
-  const recorded = node.Traffic === "record";
-  const both = devices && recorded;
+  const both = devices && node.Traffic === "record";
   const some = flows.length > 0;
-  const beside = some || (!off && !ready && !error);
   const groups = (
     <section className="panel">
       <header className="section-head">
         <h2>Policy groups</h2>
       </header>
-      {some && <GroupShare />}
+      <GroupShare />
     </section>
   );
   return (
@@ -123,21 +120,13 @@ export function Overview() {
           </Larger>
         )}
       </div>
-      {recorded && (
-        // The second one has its place from the start, or the first would
-        // shrink when the connections are there.
-        <div className={beside ? "pair" : undefined}>
-          <TotalTraffic node={node} range={range} devices={both} />
-          {beside && groups}
-        </div>
-      )}
-      {/* Below the first card: it may appear late, and must not push that down. */}
+      {/* Below the first cards: it may appear late, and must not push them down. */}
       <Coverage />
       {off && <NoConnections />}
       {some && (
         <>
           <Paths />
-          {recorded ? <Rhythm /> : <div className="pair"><Rhythm />{groups}</div>}
+          <div className="pair"><Rhythm />{groups}</div>
         </>
       )}
     </>

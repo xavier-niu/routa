@@ -499,34 +499,27 @@ func (s *store) history(ctx context.Context, node string, now time.Time, seconds
 	return h, rows.Err()
 }
 
-// openings counts the connections opened in each bucket of a range, by one
-// device or by all, with the same buckets as history.
+// openings is how many connections were opened between each two of the edges.
 type openings struct {
-	Points                         []int64
-	Total, Start, Width, From, End int64
+	Edges, Counts []int64
+	Total         int64
 }
 
-func (s *store) openings(ctx context.Context, node, device string, now time.Time, seconds, width int64) (openings, error) {
-	first := now.Unix() - seconds + 1
-	v := openings{Start: first - first%width, Width: width, From: first, End: now.Unix()}
-	v.Points = make([]int64, (now.Unix()-v.Start)/width+1)
-	// Beside the writer: a busy week has a lot to count.
-	where, args := (filter{From: first * 1000, To: (now.Unix() + 1) * 1000, Device: device, Exact: true}).where()
-	rows, err := s.reader.QueryContext(ctx, "SELECT (started/1000-?)/? AS bucket,count(*) FROM connections WHERE node=?"+where+" GROUP BY bucket",
-		append([]any{v.Start, width, node}, args...)...)
-	if err != nil {
-		return v, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var i, n int64
-		if err = rows.Scan(&i, &n); err != nil {
+// openings counts those of the last seconds, by one device or by all, in the
+// same parts as amounts.
+func (s *store) openings(ctx context.Context, node, device string, now time.Time, seconds int64, cuts []int64) (openings, error) {
+	v := openings{Edges: edgesOf(now.Unix()-seconds+1, now.Unix()+1, cuts), Counts: []int64{}}
+	for i, from := range v.Edges[:len(v.Edges)-1] {
+		// Nothing but a count, for which the index is enough.
+		where, args := (filter{From: from * 1000, To: v.Edges[i+1] * 1000, Device: device, Exact: true}).where()
+		var n int64
+		if err := s.reader.QueryRowContext(ctx, "SELECT count(*) FROM connections WHERE node=?"+where, append([]any{node}, args...)...).Scan(&n); err != nil {
 			return v, err
 		}
-		v.Points[i] = n
+		v.Counts = append(v.Counts, n)
 		v.Total += n
 	}
-	return v, rows.Err()
+	return v, nil
 }
 
 func appName(p *pb.ProcessInfo) string {
